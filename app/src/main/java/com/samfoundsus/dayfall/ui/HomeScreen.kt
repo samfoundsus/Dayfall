@@ -1,6 +1,7 @@
 package com.samfoundsus.dayfall.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -9,7 +10,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -90,6 +94,8 @@ fun HomeScreen(
     onAutoStrengthChanged: (Int) -> Unit,
     onAutoStrengthChangeFinished: () -> Unit,
     onDiscardChanges: () -> Unit,
+    onSavePairClick: () -> Unit,
+    onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit,
     onApplyClick: () -> Unit,
     onSetWallpaperClick: () -> Unit,
@@ -119,13 +125,45 @@ fun HomeScreen(
                         TextButton(
                             onClick = onDiscardChanges,
                             enabled = !uiState.isApplying,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.testTag("discard_button"),
                         ) {
                             Text(
                                 text = stringResource(R.string.action_discard),
                                 style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
                             )
                         }
+                    }
+
+                    TextButton(
+                        onClick = onSavePairClick,
+                        enabled = !uiState.isApplying,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.testTag("save_pair_button"),
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_bookmark),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_save),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onOpenLibrary,
+                        modifier = Modifier.testTag("library_button"),
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_collections),
+                            contentDescription = stringResource(R.string.cd_library),
+                            modifier = Modifier.size(24.dp),
+                        )
                     }
 
                     IconButton(
@@ -445,14 +483,20 @@ private fun WallpaperSlot(
                 )
                 .testTag(testTag),
         ) {
-            if (bitmap != null && !bitmap.isRecycled) {
-                val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = contentDescription,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            Crossfade(
+                targetState = bitmap,
+                label = "${testTag}_crossfade",
+                modifier = Modifier.fillMaxSize(),
+            ) { currentBitmap ->
+                if (currentBitmap != null && !currentBitmap.isRecycled) {
+                    val imageBitmap = remember(currentBitmap) { currentBitmap.asImageBitmap() }
+                    Image(
+                        bitmap = imageBitmap,
+                        contentDescription = contentDescription,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
 
@@ -771,6 +815,8 @@ private fun HomeScreenDraftPreview() {
             onAutoStrengthChanged = {},
             onAutoStrengthChangeFinished = {},
             onDiscardChanges = {},
+            onSavePairClick = {},
+            onOpenLibrary = {},
             onOpenSettings = {},
             onApplyClick = {},
             onSetWallpaperClick = {},

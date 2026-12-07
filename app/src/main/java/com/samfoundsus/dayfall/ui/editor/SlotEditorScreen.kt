@@ -73,13 +73,14 @@ fun SlotEditorScreen(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showAccentColorsSheet by remember { mutableStateOf(false) }
     var showCustomColorPicker by remember { mutableStateOf(false) }
 
     BackHandler(enabled = !session.isSaving) {
-        if (showCustomColorPicker) {
-            showCustomColorPicker = false
-        } else {
-            onClose()
+        when {
+            showCustomColorPicker -> showCustomColorPicker = false
+            showAccentColorsSheet -> showAccentColorsSheet = false
+            else -> onClose()
         }
     }
 
@@ -129,7 +130,7 @@ fun SlotEditorScreen(
                 session = session,
                 onBlurChanged = onBlurChanged,
                 onAccentChanged = onAccentChanged,
-                onOpenCustomColorPicker = { showCustomColorPicker = true },
+                onOpenMoreColors = { showAccentColorsSheet = true },
                 onSelectBlurTool = onSelectBlurTool,
                 onSelectAccentTool = onSelectAccentTool,
                 onSelectPositionTool = onSelectPositionTool,
@@ -178,6 +179,19 @@ fun SlotEditorScreen(
         }
     }
 
+    if (showAccentColorsSheet) {
+        AccentColorsSheet(
+            selectedAccentArgb = session.workingSlot.accentArgb,
+            isDarkSlot = session.isDark,
+            onDismiss = { showAccentColorsSheet = false },
+            onAccentSelected = onAccentChanged,
+            onOpenCustomPicker = {
+                showAccentColorsSheet = false
+                showCustomColorPicker = true
+            },
+        )
+    }
+
     if (showCustomColorPicker) {
         CustomColorPickerSheet(
             initialArgb = session.workingSlot.accentArgb,
@@ -196,7 +210,7 @@ private fun EditorBottomControls(
     session: EditorSession,
     onBlurChanged: (Int) -> Unit,
     onAccentChanged: (Int?) -> Unit,
-    onOpenCustomColorPicker: () -> Unit,
+    onOpenMoreColors: () -> Unit,
     onSelectBlurTool: () -> Unit,
     onSelectAccentTool: () -> Unit,
     onSelectPositionTool: () -> Unit,
@@ -259,7 +273,7 @@ private fun EditorBottomControls(
                         isDarkSlot = session.isDark,
                         enabled = !session.isSaving,
                         onAccentSelected = onAccentChanged,
-                        onOpenCustomPicker = onOpenCustomColorPicker,
+                        onOpenMoreColors = onOpenMoreColors,
                     )
                 }
 

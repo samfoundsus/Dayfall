@@ -53,6 +53,7 @@ class DraftRepository(
     private val appliedSnapshotDir: File = File(context.filesDir, APPLIED_SNAPSHOT_DIR_NAME)
     private val undoSnapshotDir: File = File(context.filesDir, UNDO_SNAPSHOT_DIR_NAME)
 
+    fun getDraftDir(): File = draftDir
     fun getDraftLightSourceFile(): File = File(draftDir, LIGHT_SOURCE_NAME)
     fun getDraftDarkSourceFile(): File = File(draftDir, DARK_SOURCE_NAME)
     fun getDraftAutoSourceFile(): File = File(draftDir, AUTO_SOURCE_NAME)
@@ -264,10 +265,32 @@ class DraftRepository(
         val applied = draft.copy(appliedRevision = draft.draftRevision)
         ensureDir(appliedSnapshotDir)
         copyDirectoryContents(draftDir, appliedSnapshotDir)
+        preferences.appliedPairId = if (!applied.isPairEdited) applied.sourcePairId else null
         preferences.saveAppliedState(applied)
         preferences.saveDraftState(applied)
         clearUndoBackup()
         return applied
+    }
+
+    /**
+     * Replaces the current draft files & metadata with [newDraft] while saving an undo snapshot
+     * of [currentDraft] so a Snackbar "Undo" action restores the previous draft cleanly.
+     * Never modifies live files or notifies `:wallpaper`.
+     */
+    fun replaceDraftWithUndoBackup(
+        currentDraft: DraftState,
+        newDraft: DraftState,
+        populateDraftSources: (targetDraftDir: File) -> Unit,
+    ): DiscardUndoBackup {
+        ensureDir(undoSnapshotDir)
+        copyDirectoryContents(draftDir, undoSnapshotDir)
+        val backup = DiscardUndoBackup(previousDraft = currentDraft)
+
+        ensureDir(draftDir)
+        draftDir.listFiles()?.forEach { it.delete() }
+        populateDraftSources(draftDir)
+        preferences.saveDraftState(newDraft)
+        return backup
     }
 
     /**
@@ -630,9 +653,9 @@ class DraftRepository(
         private const val APPLIED_SNAPSHOT_DIR_NAME = "draft_applied"
         private const val UNDO_SNAPSHOT_DIR_NAME = "draft_undo"
 
-        private const val LIGHT_SOURCE_NAME = "light_source.jpg"
-        private const val DARK_SOURCE_NAME = "dark_source.jpg"
-        private const val AUTO_SOURCE_NAME = "auto_source.jpg"
+        const val LIGHT_SOURCE_NAME = "light_source.jpg"
+        const val DARK_SOURCE_NAME = "dark_source.jpg"
+        const val AUTO_SOURCE_NAME = "auto_source.jpg"
         private const val LEGACY_SOURCE_FILE_NAME = "source.jpg"
 
         private const val SOURCE_JPEG_QUALITY = 95

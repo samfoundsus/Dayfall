@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,9 +24,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -54,15 +57,18 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.samfoundsus.dayfall.data.AccentColors
+import com.samfoundsus.dayfall.data.AccentSwatch
 import kotlin.math.roundToInt
 
 @Composable
@@ -71,12 +77,15 @@ internal fun AccentToolPanel(
     isDarkSlot: Boolean,
     enabled: Boolean,
     onAccentSelected: (Int?) -> Unit,
-    onOpenCustomPicker: () -> Unit,
+    onOpenMoreColors: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isPreset = selectedAccentArgb != null &&
-        AccentColors.CURATED_SWATCHES.any { it.argb == selectedAccentArgb }
-    val isCustomSelected = selectedAccentArgb != null && !isPreset
+    val inlineSwatches = remember {
+        AccentColors.CURATED_SWATCHES.take(AccentColors.INLINE_SWATCH_COUNT)
+    }
+    val selectedInFirstEight = selectedAccentArgb != null &&
+        inlineSwatches.any { it.argb == selectedAccentArgb }
+    val showNinthSwatch = selectedAccentArgb != null && !selectedInFirstEight
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -142,23 +151,52 @@ internal fun AccentToolPanel(
                     .testTag("accent_auto_chip"),
             )
 
-            AccentColors.CURATED_SWATCHES.forEachIndexed { index, swatch ->
-                val selected = selectedAccentArgb == swatch.argb
+            inlineSwatches.forEachIndexed { index, swatch ->
                 ColorSwatchButton(
                     argb = swatch.argb,
-                    selected = selected,
+                    selected = selectedAccentArgb == swatch.argb,
                     enabled = enabled,
                     contentDesc = swatch.name,
+                    circleSize = 36.dp,
                     onClick = { onAccentSelected(swatch.argb) },
                     testTag = "accent_swatch_$index",
                 )
             }
 
-            CustomAccentSwatchButton(
-                customArgb = if (isCustomSelected) selectedAccentArgb else null,
+            if (showNinthSwatch) {
+                val activeArgb = selectedAccentArgb
+                val label = AccentColors.swatchNameFor(activeArgb)
+                    ?: stringResource(R.string.label_custom)
+                ColorSwatchButton(
+                    argb = activeArgb,
+                    selected = true,
+                    enabled = enabled,
+                    contentDesc = label,
+                    circleSize = 36.dp,
+                    onClick = onOpenMoreColors,
+                    testTag = "accent_swatch_active_extra",
+                )
+            }
+
+            AssistChip(
+                onClick = onOpenMoreColors,
                 enabled = enabled,
-                onClick = onOpenCustomPicker,
-                testTag = "accent_custom_button",
+                label = {
+                    Text(
+                        text = stringResource(R.string.action_more),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_grid_view),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .testTag("accent_more_chip"),
             )
         }
 
@@ -168,6 +206,148 @@ internal fun AccentToolPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("accent_helper_text"),
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AccentColorsSheet(
+    selectedAccentArgb: Int?,
+    isDarkSlot: Boolean,
+    onDismiss: () -> Unit,
+    onAccentSelected: (Int?) -> Unit,
+    onOpenCustomPicker: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isPresetSelected = selectedAccentArgb != null &&
+        AccentColors.CURATED_SWATCHES.any { it.argb == selectedAccentArgb }
+    val customSelectedArgb = if (selectedAccentArgb != null && !isPresetSelected) {
+        selectedAccentArgb
+    } else {
+        null
+    }
+
+    // Build rows of 6 items (28 curated swatches + 1 trailing Custom swatch = 29 items).
+    val gridItems: List<AccentSwatch?> = remember {
+        AccentColors.CURATED_SWATCHES + listOf(null)
+    }
+    val rows = remember(gridItems) { gridItems.chunked(6) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.accent_colors_sheet_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("accent_sheet_title"),
+                    )
+
+                    if (selectedAccentArgb != null) {
+                        AccentPalettePreviewChip(
+                            accentArgb = selectedAccentArgb,
+                            isDarkSlot = isDarkSlot,
+                        )
+                    }
+                }
+
+                FilterChip(
+                    selected = selectedAccentArgb == null,
+                    onClick = {
+                        onAccentSelected(null)
+                        onDismiss()
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.label_auto),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    },
+                    leadingIcon = if (selectedAccentArgb == null) {
+                        {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.testTag("accent_sheet_auto_chip"),
+                )
+
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val gap = 12.dp
+                    val rawSize = (maxWidth - gap * 5) / 6f
+                    val swatchSize = rawSize.coerceAtMost(48.dp)
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        rows.forEachIndexed { rowIndex, rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(gap),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                rowItems.forEachIndexed { colIndex, swatch ->
+                                    if (swatch != null) {
+                                        val globalIndex = rowIndex * 6 + colIndex
+                                        ColorSwatchButton(
+                                            argb = swatch.argb,
+                                            selected = selectedAccentArgb == swatch.argb,
+                                            enabled = true,
+                                            contentDesc = swatch.name,
+                                            circleSize = swatchSize,
+                                            touchSize = swatchSize.coerceAtLeast(48.dp),
+                                            onClick = {
+                                                onAccentSelected(swatch.argb)
+                                                onDismiss()
+                                            },
+                                            testTag = "accent_sheet_swatch_$globalIndex",
+                                        )
+                                    } else {
+                                        CustomAccentSwatchButton(
+                                            customArgb = customSelectedArgb,
+                                            enabled = true,
+                                            circleSize = swatchSize,
+                                            touchSize = swatchSize.coerceAtLeast(48.dp),
+                                            onClick = onOpenCustomPicker,
+                                            testTag = "accent_custom_button",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -212,6 +392,8 @@ private fun ColorSwatchButton(
     selected: Boolean,
     enabled: Boolean,
     contentDesc: String,
+    circleSize: Dp,
+    touchSize: Dp = 48.dp,
     onClick: () -> Unit,
     testTag: String,
 ) {
@@ -229,7 +411,7 @@ private fun ColorSwatchButton(
 
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(touchSize)
             .clip(CircleShape)
             .clickable(
                 enabled = enabled,
@@ -242,7 +424,7 @@ private fun ColorSwatchButton(
     ) {
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(circleSize)
                 .clip(CircleShape)
                 .background(Color(argb))
                 .border(borderWidth, borderColor, CircleShape),
@@ -253,7 +435,7 @@ private fun ColorSwatchButton(
                     imageVector = Icons.Outlined.Check,
                     contentDescription = null,
                     tint = checkTint,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -264,6 +446,8 @@ private fun ColorSwatchButton(
 private fun CustomAccentSwatchButton(
     customArgb: Int?,
     enabled: Boolean,
+    circleSize: Dp,
+    touchSize: Dp = 48.dp,
     onClick: () -> Unit,
     testTag: String,
 ) {
@@ -283,7 +467,7 @@ private fun CustomAccentSwatchButton(
 
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(touchSize)
             .clip(CircleShape)
             .clickable(
                 enabled = enabled,
@@ -296,7 +480,7 @@ private fun CustomAccentSwatchButton(
     ) {
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(circleSize)
                 .clip(CircleShape)
                 .background(fillColor)
                 .border(borderWidth, borderColor, CircleShape),
@@ -306,7 +490,7 @@ private fun CustomAccentSwatchButton(
                 imageVector = Icons.Outlined.Add,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
     }
@@ -341,6 +525,7 @@ internal fun CustomColorPickerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -368,7 +553,6 @@ internal fun CustomColorPickerSheet(
                     )
                 }
 
-                // Saturation (X) x Lightness (Y) square
                 SaturationLightnessSquare(
                     slBitmap = slBitmap,
                     saturation = saturation,
@@ -384,7 +568,6 @@ internal fun CustomColorPickerSheet(
                         .testTag("custom_picker_sl_square"),
                 )
 
-                // Hue slider (0..360)
                 HueSliderBar(
                     hue = hue,
                     onHueChanged = { hue = it },

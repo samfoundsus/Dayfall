@@ -23,6 +23,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -30,12 +33,15 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.samfoundsus.dayfall.data.LibraryRepository
 import com.samfoundsus.dayfall.ui.theme.DayfallTheme
 import com.samfoundsus.dayfall.update.ReleaseInfo
 
@@ -43,15 +49,32 @@ import com.samfoundsus.dayfall.update.ReleaseInfo
 @Composable
 fun SettingsScreen(
     updateState: UpdateUiState,
+    autoCheckUpdates: Boolean,
+    hasUnappliedChanges: Boolean,
+    savedPairCount: Int,
+    libraryStorageBytes: Long,
+    snackbarHostState: SnackbarHostState,
     onNavigateBack: () -> Unit,
     onOpenWallpaperScreens: () -> Unit,
+    onResetDraftToLive: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onClearLibrary: () -> Unit,
     onCheckForUpdates: () -> Unit,
-    onOpenUpdateUrl: (String) -> Unit,
+    onAutoCheckUpdatesChanged: (Boolean) -> Unit,
+    onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler {
         onNavigateBack()
     }
+
+    val formattedStorage = LibraryRepository.formatStorageBytes(libraryStorageBytes)
+    val savedPairsSummary = if (savedPairCount == 1) {
+        stringResource(R.string.settings_saved_pairs_summary_one, formattedStorage)
+    } else {
+        stringResource(R.string.settings_saved_pairs_summary_many, savedPairCount, formattedStorage)
+    }
+    val repositoryUrl = "https://github.com/${BuildConfig.GITHUB_REPO}"
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -84,6 +107,7 @@ fun SettingsScreen(
                 ),
             )
         },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -98,62 +122,45 @@ fun SettingsScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 8.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.settings_section_wallpaper),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                // Wallpaper section
+                SettingsSectionHeader(text = stringResource(R.string.settings_section_wallpaper))
+
+                SettingsRow(
+                    title = stringResource(R.string.settings_home_lock_screen),
+                    subtitle = stringResource(R.string.settings_home_lock_screen_summary),
+                    onClick = onOpenWallpaperScreens,
+                    testTag = "settings_home_lock_row",
                 )
 
-                // Home and lock screen row
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenWallpaperScreens)
-                        .padding(horizontal = 16.dp, vertical = 16.dp)
-                        .testTag("settings_home_lock_row"),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_home_lock_screen),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_home_lock_screen_summary),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Text(
-                    text = stringResource(R.string.settings_section_about),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                SettingsRow(
+                    title = stringResource(R.string.settings_reset_draft),
+                    subtitle = if (hasUnappliedChanges) null else stringResource(R.string.settings_reset_draft_clean),
+                    enabled = hasUnappliedChanges,
+                    onClick = onResetDraftToLive,
+                    testTag = "settings_reset_draft_row",
                 )
 
-                // App version row
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_app_version),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = BuildConfig.VERSION_NAME,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("app_version_value"),
-                    )
-                }
+                // Library section
+                SettingsSectionHeader(text = stringResource(R.string.settings_section_library))
 
-                // Check for updates row
+                SettingsRow(
+                    title = stringResource(R.string.settings_saved_pairs),
+                    subtitle = savedPairsSummary,
+                    onClick = onOpenLibrary,
+                    testTag = "settings_saved_pairs_row",
+                )
+
+                SettingsRow(
+                    title = stringResource(R.string.settings_clear_library),
+                    subtitle = null,
+                    enabled = savedPairCount > 0,
+                    onClick = onClearLibrary,
+                    testTag = "settings_clear_library_row",
+                )
+
+                // Updates section
+                SettingsSectionHeader(text = stringResource(R.string.settings_section_updates))
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -208,7 +215,7 @@ fun SettingsScreen(
                         }
                         is UpdateUiState.Available -> {
                             TextButton(
-                                onClick = { onOpenUpdateUrl(updateState.release.apkDownloadUrl) },
+                                onClick = { onOpenUrl(updateState.release.apkDownloadUrl) },
                                 modifier = Modifier.testTag("settings_update_button"),
                             ) {
                                 Text(
@@ -220,23 +227,140 @@ fun SettingsScreen(
                         else -> Unit
                     }
                 }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            role = Role.Switch,
+                            onClick = { onAutoCheckUpdatesChanged(!autoCheckUpdates) },
+                        )
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("settings_auto_updates_row"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_auto_check_updates),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_auto_check_updates_summary),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    Switch(
+                        checked = autoCheckUpdates,
+                        onCheckedChange = onAutoCheckUpdatesChanged,
+                        modifier = Modifier.testTag("settings_auto_updates_switch"),
+                    )
+                }
+
+                // About section
+                SettingsSectionHeader(text = stringResource(R.string.settings_section_about))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_app_version),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = BuildConfig.VERSION_NAME,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("app_version_value"),
+                    )
+                }
+
+                SettingsRow(
+                    title = stringResource(R.string.settings_repository),
+                    subtitle = "github.com/${BuildConfig.GITHUB_REPO}",
+                    onClick = { onOpenUrl(repositoryUrl) },
+                    testTag = "settings_repository_row",
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun SettingsRow(
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+    testTag: String,
+    enabled: Boolean = true,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.5f)
+            .padding(horizontal = 16.dp, vertical = 16.dp)
+            .testTag(testTag),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
 @Preview(showBackground = true)
 @Composable
-private fun SettingsScreenAvailablePreview() {
+private fun SettingsScreenPreview() {
     DayfallTheme(darkTheme = false, dynamicColor = false) {
         SettingsScreen(
             updateState = UpdateUiState.Available(
                 ReleaseInfo(versionName = "0.2.0", apkDownloadUrl = "https://example.com/Dayfall.apk")
             ),
+            autoCheckUpdates = true,
+            hasUnappliedChanges = true,
+            savedPairCount = 4,
+            libraryStorageBytes = 1_450_000L,
+            snackbarHostState = SnackbarHostState(),
             onNavigateBack = {},
             onOpenWallpaperScreens = {},
+            onResetDraftToLive = {},
+            onOpenLibrary = {},
+            onClearLibrary = {},
             onCheckForUpdates = {},
-            onOpenUpdateUrl = {},
+            onAutoCheckUpdatesChanged = {},
+            onOpenUrl = {},
         )
     }
 }

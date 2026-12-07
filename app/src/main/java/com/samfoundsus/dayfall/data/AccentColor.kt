@@ -47,18 +47,43 @@ object AccentColors {
     const val HINT_SUPPORTS_DARK_TEXT = 1
     const val HINT_SUPPORTS_DARK_THEME = 2
 
+    const val INLINE_SWATCH_COUNT = 8
+
     val CURATED_SWATCHES: List<AccentSwatch> = listOf(
         AccentSwatch("Blue", 0xFF3B82F6.toInt()),
         AccentSwatch("Purple", 0xFF8B5CF6.toInt()),
         AccentSwatch("Pink", 0xFFEC4899.toInt()),
         AccentSwatch("Red", 0xFFEF4444.toInt()),
         AccentSwatch("Orange", 0xFFF97316.toInt()),
-        AccentSwatch("Yellow", 0xFFEAB308.toInt()),
-        AccentSwatch("Green", 0xFF22C55E.toInt()),
-        AccentSwatch("Teal", 0xFF14B8A6.toInt()),
-        AccentSwatch("Cyan", 0xFF06B6D4.toInt()),
-        AccentSwatch("Neutral gray", 0xFF80868B.toInt()),
+        AccentSwatch("Amber", 0xFFFFB300.toInt()),
+        AccentSwatch("Yellow", 0xFFFFD600.toInt()),
+        AccentSwatch("Lime", 0xFFC6E03B.toInt()),
+        AccentSwatch("Green", 0xFF43A047.toInt()),
+        AccentSwatch("Mint", 0xFF3DDC97.toInt()),
+        AccentSwatch("Emerald", 0xFF00A86B.toInt()),
+        AccentSwatch("Olive", 0xFF7C8B3A.toInt()),
+        AccentSwatch("Teal", 0xFF009688.toInt()),
+        AccentSwatch("Cyan", 0xFF00BCD4.toInt()),
+        AccentSwatch("Sky", 0xFF4FC3F7.toInt()),
+        AccentSwatch("Cobalt", 0xFF1E4FD8.toInt()),
+        AccentSwatch("Indigo", 0xFF5C6BC0.toInt()),
+        AccentSwatch("Violet", 0xFF7E57C2.toInt()),
+        AccentSwatch("Lavender", 0xFFB39DDB.toInt()),
+        AccentSwatch("Magenta", 0xFFC2185B.toInt()),
+        AccentSwatch("Rose", 0xFFE91E63.toInt()),
+        AccentSwatch("Cherry", 0xFFD32F2F.toInt()),
+        AccentSwatch("Coral", 0xFFFF6F61.toInt()),
+        AccentSwatch("Brown", 0xFF8D6E63.toInt()),
+        AccentSwatch("Sand", 0xFFC8B28A.toInt()),
+        AccentSwatch("Slate", 0xFF607D8B.toInt()),
+        AccentSwatch("Gray", 0xFF9E9E9E.toInt()),
+        AccentSwatch("Graphite", 0xFF424B54.toInt()),
     )
+
+    fun swatchNameFor(argb: Int): String? {
+        val opaque = opaqueArgb(argb)
+        return CURATED_SWATCHES.firstOrNull { it.argb == opaque }?.name
+    }
 
     /**
      * Derives secondary (+30 deg hue) and tertiary (+60 deg hue) colors in HSL keeping saturation

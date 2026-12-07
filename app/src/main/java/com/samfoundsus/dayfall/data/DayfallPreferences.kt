@@ -47,6 +47,8 @@ data class DraftState(
     val autoStrength: Int = DayfallPreferences.DEFAULT_AUTO_STRENGTH,
     val draftRevision: Long = 0L,
     val appliedRevision: Long = 0L,
+    val sourcePairId: String? = null,
+    val isPairEdited: Boolean = false,
 ) {
     val hasUnappliedChanges: Boolean
         get() = draftRevision != appliedRevision
@@ -59,10 +61,11 @@ data class DraftState(
 
     fun withSlot(isDark: Boolean, slot: SlotDraft, incrementRevision: Boolean = true): DraftState {
         val nextRev = if (incrementRevision) draftRevision + 1L else draftRevision
+        val nextEdited = if (incrementRevision && sourcePairId != null) true else isPairEdited
         return if (isDark) {
-            copy(darkSlot = slot, draftRevision = nextRev)
+            copy(darkSlot = slot, draftRevision = nextRev, isPairEdited = nextEdited)
         } else {
-            copy(lightSlot = slot, draftRevision = nextRev)
+            copy(lightSlot = slot, draftRevision = nextRev, isPairEdited = nextEdited)
         }
     }
 }
@@ -86,7 +89,23 @@ class DayfallPreferences(context: Context) {
             prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, value).apply()
         }
 
+    var autoCheckUpdates: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATES, value).apply()
+        }
+
+    var appliedPairId: String?
+        get() = prefs.getString(KEY_APPLIED_PAIR_ID, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit().apply {
+                if (value.isNullOrBlank()) remove(KEY_APPLIED_PAIR_ID)
+                else putString(KEY_APPLIED_PAIR_ID, value)
+            }.apply()
+        }
+
     fun shouldRunAutomaticUpdateCheck(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!autoCheckUpdates) return false
         val last = lastUpdateCheckTimestampMs
         return last == 0L || (nowMs - last) >= AUTO_UPDATE_INTERVAL_MS
     }
@@ -141,6 +160,8 @@ class DayfallPreferences(context: Context) {
             autoStrength = prefs.getInt("${prefix}auto_strength", DEFAULT_AUTO_STRENGTH).coerceIn(0, 100),
             draftRevision = prefs.getLong("${prefix}draft_rev", 0L),
             appliedRevision = prefs.getLong("${prefix}applied_rev", 0L),
+            sourcePairId = prefs.getString("${prefix}source_pair_id", null)?.takeIf { it.isNotBlank() },
+            isPairEdited = prefs.getBoolean("${prefix}is_pair_edited", false),
         )
     }
 
@@ -152,6 +173,12 @@ class DayfallPreferences(context: Context) {
             putInt("${prefix}auto_strength", state.autoStrength.coerceIn(0, 100))
             putLong("${prefix}draft_rev", state.draftRevision)
             putLong("${prefix}applied_rev", state.appliedRevision)
+            if (state.sourcePairId != null) {
+                putString("${prefix}source_pair_id", state.sourcePairId)
+            } else {
+                remove("${prefix}source_pair_id")
+            }
+            putBoolean("${prefix}is_pair_edited", state.isPairEdited)
             writeSlot(this, "${prefix}light_", state.lightSlot)
             writeSlot(this, "${prefix}dark_", state.darkSlot)
         }.apply()
@@ -202,6 +229,8 @@ class DayfallPreferences(context: Context) {
         private const val PREFS_NAME = "dayfall_prefs"
         private const val KEY_DRAFT_INITIALIZED = "draft_initialized_v4"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+        private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+        private const val KEY_APPLIED_PAIR_ID = "applied_pair_id"
 
         private const val KEY_LEGACY_MODE = "wallpaper_mode"
         private const val KEY_LEGACY_AUTO_SOURCE_IS_DARK = "auto_source_is_dark"

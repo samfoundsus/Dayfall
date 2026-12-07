@@ -1,7 +1,11 @@
 package com.samfoundsus.dayfall
 
 import com.samfoundsus.dayfall.data.AccentColors
+import com.samfoundsus.dayfall.data.AutoStyle
 import com.samfoundsus.dayfall.data.DraftState
+import com.samfoundsus.dayfall.data.LibraryRepository
+import com.samfoundsus.dayfall.data.SavedPair
+import com.samfoundsus.dayfall.data.SavedPairJson
 import com.samfoundsus.dayfall.data.SlotDraft
 import com.samfoundsus.dayfall.data.SlotOrigin
 import com.samfoundsus.dayfall.data.WallpaperMode
@@ -15,6 +19,8 @@ import com.samfoundsus.dayfall.ui.computeInitialCropTransform
 import com.samfoundsus.dayfall.update.UpdateChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -271,5 +277,109 @@ class DayfallUnitTest {
         val accentedPlaceholder = SlotDraft(accentArgb = 0xFFEF4444.toInt())
         assertTrue(accentedPlaceholder.isUneditedPlaceholderImage)
         assertFalse(accentedPlaceholder.isUneditedPlaceholder)
+    }
+
+    @Test
+    fun `curated accent palette contains exact 28 swatches in order`() {
+        val swatches = AccentColors.CURATED_SWATCHES
+        assertEquals(28, swatches.size)
+        assertEquals(8, AccentColors.INLINE_SWATCH_COUNT)
+
+        assertEquals("Blue", swatches[0].name)
+        assertEquals(0xFF3B82F6.toInt(), swatches[0].argb)
+        assertEquals("Lime", swatches[7].name)
+        assertEquals(0xFFC6E03B.toInt(), swatches[7].argb)
+        assertEquals("Green", swatches[8].name)
+        assertEquals(0xFF43A047.toInt(), swatches[8].argb)
+        assertEquals("Graphite", swatches[27].name)
+        assertEquals(0xFF424B54.toInt(), swatches[27].argb)
+
+        assertEquals(28, swatches.map { it.name }.toSet().size)
+        assertEquals(28, swatches.map { it.argb }.toSet().size)
+        assertEquals("Coral", AccentColors.swatchNameFor(0xFFFF6F61.toInt()))
+        assertNull(AccentColors.swatchNameFor(0xFF123456.toInt()))
+    }
+
+    @Test
+    fun `saved pair json round trip preserves all pair and slot fields`() {
+        val pair = SavedPair(
+            id = "pair-uuid-1",
+            name = "Sunset Dunes",
+            createdAt = 1_700_000_000_000L,
+            updatedAt = 1_700_000_500_000L,
+            mode = WallpaperMode.ONE_IMAGE,
+            lightSlot = SlotDraft(
+                origin = SlotOrigin.SOURCE,
+                crop = NormalizedCropRect(0.1f, 0.2f, 0.9f, 0.85f),
+                blur = 25,
+                accentArgb = 0xFF009688.toInt(),
+            ),
+            darkSlot = SlotDraft(
+                origin = SlotOrigin.AUTO,
+                crop = NormalizedCropRect(0f, 0f, 1f, 1f),
+                blur = 60,
+                accentArgb = null,
+            ),
+            autoSourceIsDark = false,
+            autoStyle = AutoStyle.FLIP,
+            autoStrength = 72,
+        )
+
+        val serialized = SavedPairJson.toMap(pair)
+        val parsed = SavedPairJson.fromMap(serialized)
+
+        assertNotNull(parsed)
+        assertEquals(pair.id, parsed!!.id)
+        assertEquals(pair.name, parsed.name)
+        assertEquals(pair.createdAt, parsed.createdAt)
+        assertEquals(pair.updatedAt, parsed.updatedAt)
+        assertEquals(pair.mode, parsed.mode)
+        assertEquals(pair.autoSourceIsDark, parsed.autoSourceIsDark)
+        assertEquals(pair.autoStyle, parsed.autoStyle)
+        assertEquals(pair.autoStrength, parsed.autoStrength)
+
+        assertEquals(pair.lightSlot.origin, parsed.lightSlot.origin)
+        assertEquals(pair.lightSlot.blur, parsed.lightSlot.blur)
+        assertEquals(pair.lightSlot.accentArgb, parsed.lightSlot.accentArgb)
+        assertEquals(pair.lightSlot.crop.left, parsed.lightSlot.crop.left, 0.0001f)
+        assertEquals(pair.lightSlot.crop.top, parsed.lightSlot.crop.top, 0.0001f)
+        assertEquals(pair.lightSlot.crop.right, parsed.lightSlot.crop.right, 0.0001f)
+        assertEquals(pair.lightSlot.crop.bottom, parsed.lightSlot.crop.bottom, 0.0001f)
+
+        assertEquals(pair.darkSlot.origin, parsed.darkSlot.origin)
+        assertEquals(pair.darkSlot.blur, parsed.darkSlot.blur)
+        assertNull(parsed.darkSlot.accentArgb)
+
+        assertNull(SavedPairJson.fromMap(emptyMap()))
+        assertNull(SavedPairJson.fromMap(mapOf("id" to "", "name" to "No id")))
+    }
+
+    @Test
+    fun `library helpers compute default pair names and storage labels`() {
+        val sample = SavedPair(
+            id = "1",
+            name = "Pair 1",
+            createdAt = 1L,
+            updatedAt = 1L,
+            mode = WallpaperMode.TWO_IMAGES,
+            lightSlot = SlotDraft(),
+            darkSlot = SlotDraft(),
+            autoSourceIsDark = false,
+            autoStyle = AutoStyle.SOFT,
+            autoStrength = 50,
+        )
+        assertEquals("Pair 1", LibraryRepository.nextDefaultPairName(emptyList()))
+        assertEquals("Pair 2", LibraryRepository.nextDefaultPairName(listOf(sample)))
+        assertEquals(
+            "Pair 3",
+            LibraryRepository.nextDefaultPairName(
+                listOf(sample, sample.copy(id = "2", name = "pair 2")),
+            ),
+        )
+
+        assertEquals("0 KB", LibraryRepository.formatStorageBytes(0L))
+        assertEquals("1 KB", LibraryRepository.formatStorageBytes(500L))
+        assertEquals("256 KB", LibraryRepository.formatStorageBytes(256L * 1024L))
+        assertEquals("2.5 MB", LibraryRepository.formatStorageBytes((2.5 * 1024 * 1024).toLong()))
     }
 }

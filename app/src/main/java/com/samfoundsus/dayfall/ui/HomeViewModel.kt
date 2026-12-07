@@ -17,6 +17,8 @@ import com.samfoundsus.dayfall.data.DraftRepository
 import com.samfoundsus.dayfall.data.DraftState
 import com.samfoundsus.dayfall.data.ImageLoadFailureReason
 import com.samfoundsus.dayfall.data.ImageLoadResult
+import com.samfoundsus.dayfall.data.LibraryRepository
+import com.samfoundsus.dayfall.data.SavedPair
 import com.samfoundsus.dayfall.data.SlotDraft
 import com.samfoundsus.dayfall.data.SlotOrigin
 import com.samfoundsus.dayfall.data.WallpaperMode
@@ -85,6 +87,11 @@ sealed interface UpdateUiState {
     data object Failed : UpdateUiState
 }
 
+data class LoadedPairUndoEvent(
+    val pairName: String,
+    val backup: DiscardUndoBackup,
+)
+
 data class HomeUiState(
     val draft: DraftState = DraftState(),
     val isSystemDarkMode: Boolean = false,
@@ -97,6 +104,7 @@ data class HomeUiState(
     val editorSession: EditorSession? = null,
     val cropSession: CropSession? = null,
     val updateState: UpdateUiState = UpdateUiState.Idle,
+    val autoCheckUpdates: Boolean = true,
 ) {
     val showLockScreenPrompt: Boolean
         get() = isDayfallActive && isLockScreenDayfall == false
@@ -114,9 +122,14 @@ data class HomeUiState(
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val draftRepo = DraftRepository(application.applicationContext)
+    private val libraryRepo = LibraryRepository(application.applicationContext, draftRepo)
     private val preferences: DayfallPreferences = draftRepo.preferences
 
-    private val _uiState = MutableStateFlow(readSystemStatus(HomeUiState()))
+    private val _uiState = MutableStateFlow(
+        readSystemStatus(
+            HomeUiState(autoCheckUpdates = preferences.autoCheckUpdates)
+        )
+    )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private val _snackbarMessages = MutableSharedFlow<Int>(extraBufferCapacity = 2)
@@ -124,6 +137,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _discardUndoEvents = MutableSharedFlow<DiscardUndoBackup>(extraBufferCapacity = 1)
     val discardUndoEvents: SharedFlow<DiscardUndoBackup> = _discardUndoEvents.asSharedFlow()
+
+    private val _loadedPairUndoEvents = MutableSharedFlow<LoadedPairUndoEvent>(extraBufferCapacity = 1)
+    val loadedPairUndoEvents: SharedFlow<LoadedPairUndoEvent> = _loadedPairUndoEvents.asSharedFlow()
 
     private val _updateSnackbarEvents = MutableSharedFlow<ReleaseInfo>(extraBufferCapacity = 1)
     val updateSnackbarEvents: SharedFlow<ReleaseInfo> = _updateSnackbarEvents.asSharedFlow()
@@ -152,6 +168,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val updated = currentDraft.copy(
                 mode = mode,
                 draftRevision = currentDraft.draftRevision + 1L,
+                isPairEdited = currentDraft.sourcePairId != null,
             )
             withContext(Dispatchers.IO) {
                 draftRepo.persistDraft(updated)
@@ -229,6 +246,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     lightSlot = SlotDraft(),
                     darkSlot = SlotDraft(),
                     draftRevision = currentDraft.draftRevision + 1L,
+                    isPairEdited = currentDraft.sourcePairId != null,
                 )
             } else {
                 withContext(Dispatchers.IO) {
@@ -258,6 +276,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val updated = currentDraft.copy(
             autoStyle = style,
             draftRevision = currentDraft.draftRevision + 1L,
+            isPairEdited = currentDraft.sourcePairId != null,
         )
         _uiState.update { it.copy(draft = updated) }
 
@@ -277,6 +296,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val updated = currentDraft.copy(
             autoStrength = clamped,
             draftRevision = currentDraft.draftRevision + 1L,
+            isPairEdited = currentDraft.sourcePairId != null,
         )
         _uiState.update { it.copy(draft = updated) }
         scheduleAutoSlotPreviewRender(updated, debounceMs = PREVIEW_DEBOUNCE_MS)
@@ -295,7 +315,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     // region Apply / Set wallpaper & Discard / Undo
 
-    fun onApplyDraft() {
+    fun onApplyDraft(onApplied: () -> Unit = {}) {
         if (_uiState.value.isApplying) return
         val draftSnapshot = _uiState.value.draft
         if (!draftSnapshot.hasUnappliedChanges) return
@@ -316,11 +336,106 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(draft = syncedDraft, isApplying = false)
                 }
                 _snackbarMessages.tryEmit(R.string.snackbar_wallpaper_updated)
+                onApplied()
             } else {
                 _uiState.update { it.copy(isApplying = false) }
                 _snackbarMessages.tryEmit(R.string.error_apply_failed)
             }
         }
+    }
+
+    /**
+     * Updates the current draft's pair reference after the user saves or overwrites a pair.
+     */
+    fun onPairSavedFromDraft(pair: SavedPair) {
+        val currentDraft = _uiState.value.draft
+        val synced = currentDraft.copy(
+            sourcePairId = pair.id,
+            isPairEdited = false,
+        )
+        _uiState.update { it.copy(draft = synced) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                draftRepo.persistDraft(synced)
+                if (!synced.hasUnappliedChanges) {
+                    preferences.appliedPairId = pair.id
+                }
+            }
+        }
+    }
+
+    /**
+     * Loads a saved library pair into the DRAFT without touching live files.
+     */
+    fun onLoadPairIntoDraft(pair: SavedPair, onLoaded: () -> Unit) {
+        val currentDraft = _uiState.value.draft
+        autoPreviewJob?.cancel()
+
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                libraryRepo.loadPairIntoDraft(pair, currentDraft)
+            }
+            if (loaded == null) {
+                _snackbarMessages.tryEmit(R.string.error_load_pair_failed)
+                return@launch
+            }
+            val (newDraft, backup) = loaded
+            val hasAuto = withContext(Dispatchers.IO) { draftRepo.hasDraftAutoSource() }
+            _uiState.update { it.copy(draft = newDraft, hasDraftAutoSource = hasAuto) }
+            rerenderBothHomePreviews(newDraft)
+            onLoaded()
+            _loadedPairUndoEvents.tryEmit(
+                LoadedPairUndoEvent(pairName = pair.name, backup = backup)
+            )
+        }
+    }
+
+    /**
+     * Loads a saved pair into the DRAFT and immediately runs the standard full-res Apply pipeline.
+     */
+    fun onApplyPairNow(pair: SavedPair, onFinished: (Boolean) -> Unit) {
+        if (_uiState.value.isApplying) {
+            onFinished(false)
+            return
+        }
+        val currentDraft = _uiState.value.draft
+        autoPreviewJob?.cancel()
+        _uiState.update { it.copy(isApplying = true) }
+
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                libraryRepo.loadPairIntoDraft(pair, currentDraft)
+            }
+            if (loaded == null) {
+                _uiState.update { it.copy(isApplying = false) }
+                _snackbarMessages.tryEmit(R.string.error_apply_failed)
+                onFinished(false)
+                return@launch
+            }
+
+            val (newDraft, _) = loaded
+            val hasAuto = withContext(Dispatchers.IO) { draftRepo.hasDraftAutoSource() }
+            _uiState.update { it.copy(draft = newDraft, hasDraftAutoSource = hasAuto) }
+            rerenderBothHomePreviews(newDraft)
+
+            val applied = withContext(Dispatchers.Default) {
+                draftRepo.applyDraftToLive(newDraft)
+            }
+            if (applied != null) {
+                _uiState.update { it.copy(draft = applied, isApplying = false) }
+                _snackbarMessages.tryEmit(R.string.snackbar_wallpaper_updated)
+                onFinished(true)
+            } else {
+                _uiState.update { it.copy(isApplying = false) }
+                _snackbarMessages.tryEmit(R.string.error_apply_failed)
+                onFinished(false)
+            }
+        }
+    }
+
+    fun onAutoCheckUpdatesChanged(enabled: Boolean) {
+        preferences.autoCheckUpdates = enabled
+        _uiState.update { it.copy(autoCheckUpdates = enabled) }
     }
 
     fun onSetWallpaperRequested(onReadyToLaunchPicker: () -> Unit) {
@@ -569,6 +684,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             darkSlot = if (sourceIsDark) sourceSlot else autoSlot,
                             autoSourceIsDark = sourceIsDark,
                             draftRevision = currentDraft.draftRevision + 1L,
+                            isPairEdited = currentDraft.sourcePairId != null,
                         )
                     } else {
                         val saved = draftRepo.saveDraftSlotSource(session.isDark, pendingBitmap)
@@ -833,6 +949,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                                 darkSlot = if (sourceIsDark) sourceSlot else autoSlot,
                                 autoSourceIsDark = sourceIsDark,
                                 draftRevision = draft.draftRevision + 1L,
+                                isPairEdited = draft.sourcePairId != null,
                             )
                         } else {
                             val saved = draftRepo.saveDraftSlotSource(target.isDark, cropSession.bitmap)
