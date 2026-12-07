@@ -14,6 +14,7 @@ import com.samfoundsus.dayfall.imagegen.NormalizedCropRect
 import com.samfoundsus.dayfall.imagegen.OklabRemapper
 import com.samfoundsus.dayfall.imagegen.SlotRenderParams
 import com.samfoundsus.dayfall.imagegen.WallpaperPipeline
+import com.samfoundsus.dayfall.service.ParallaxMath
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -243,33 +244,45 @@ class DraftRepository(
             remapFlip = (draft.autoStyle == AutoStyle.FLIP),
             remapStrength = draft.autoStrength.toFloat(),
             blur = slot.blur.toFloat(),
+            dim = slot.dim.coerceIn(0, WallpaperPipeline.MAX_DIM_PERCENT),
         )
     }
 
     /**
      * Full-resolution Apply render: runs [WallpaperPipeline.applyPipeline] for Light and Dark
-     * sequentially at device screen resolution, atomically writes `light.tmp` & `dark.tmp`,
-     * renames both only after both succeed, snapshots the applied draft, and broadcasts reload ONCE.
+     * sequentially at device screen resolution (or 12% wider when Parallax is enabled),
+     * atomically writes `light.tmp` & `dark.tmp`, renames both only after both succeed,
+     * snapshots the applied draft, and broadcasts reload ONCE.
      */
     fun applyDraftToLive(draft: DraftState): DraftState? {
-        val (screenW, screenH) = liveStore.getScreenSize()
-        val ok = liveStore.applyLivePair(
-            renderLight = { renderFullResSlotCommit(draft, isDark = false, screenW, screenH) },
-            renderDark = { renderFullResSlotCommit(draft, isDark = true, screenW, screenH) },
-            lightAccentArgb = draft.lightSlot.accentArgb,
-            darkAccentArgb = draft.darkSlot.accentArgb,
-            sendReloadBroadcast = true,
-        )
-        if (!ok) return null
+        return try {
+            val (screenW, screenH) = liveStore.getScreenSize()
+            val renderW = ParallaxMath.targetWidthForParallax(screenW, draft.parallaxEnabled)
+            val ok = liveStore.applyLivePair(
+                renderLight = { renderFullResSlotCommit(draft, isDark = false, renderW, screenH) },
+                renderDark = { renderFullResSlotCommit(draft, isDark = true, renderW, screenH) },
+                lightAccentArgb = draft.lightSlot.accentArgb,
+                darkAccentArgb = draft.darkSlot.accentArgb,
+                parallaxEnabled = draft.parallaxEnabled,
+                sendReloadBroadcast = true,
+            )
+            if (!ok) return null
 
-        val applied = draft.copy(appliedRevision = draft.draftRevision)
-        ensureDir(appliedSnapshotDir)
-        copyDirectoryContents(draftDir, appliedSnapshotDir)
-        preferences.appliedPairId = if (!applied.isPairEdited) applied.sourcePairId else null
-        preferences.saveAppliedState(applied)
-        preferences.saveDraftState(applied)
-        clearUndoBackup()
-        return applied
+            val applied = draft.copy(appliedRevision = draft.draftRevision)
+            ensureDir(appliedSnapshotDir)
+            copyDirectoryContents(draftDir, appliedSnapshotDir)
+            preferences.appliedPairId = if (!applied.isPairEdited) applied.sourcePairId else null
+            preferences.saveAppliedState(applied)
+            preferences.saveDraftState(applied)
+            clearUndoBackup()
+            applied
+        } catch (e: Exception) {
+            Log.e(LOG_TAG, "Failed applying draft to live wallpaper", e)
+            null
+        } catch (oom: OutOfMemoryError) {
+            Log.e(LOG_TAG, "Out of memory applying draft to live wallpaper", oom)
+            null
+        }
     }
 
     /**

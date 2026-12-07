@@ -2,43 +2,21 @@
 
 **Dayfall** (`com.samfoundsus.dayfall`) is a minimal, battery-friendly native Android live wallpaper that automatically switches between a light-mode wallpaper and a dark-mode wallpaper when your phone's system theme changes.
 
-Built with Kotlin and Jetpack Compose (Material 3 + Material You dynamic color), Dayfall runs its live wallpaper engine in a dedicated `:wallpaper` process, draws only once per theme or image change, releases its bitmap whenever hidden, updates `WallpaperColors` on every switch, and includes an on-device Oklab auto-generator for creating a matching light or dark counterpart from a single photo.
+Built with Kotlin and Jetpack Compose (Material 3 + Material You dynamic color), Dayfall runs its live wallpaper engine in a dedicated `:wallpaper` process, draws only when the theme, image, or home-screen parallax offset changes, releases bitmaps whenever hidden or backgrounded, and updates system `WallpaperColors` on every switch.
 
 ---
 
-## Roadmap (Phases 1–7)
+## Features
 
-- **Phase 1 — Core engine (Done):** `DayfallWallpaperService` with center-crop rendering, `UI_MODE_NIGHT_MASK` detection, single-bitmap memory management, `onComputeColors()`, and bundled placeholders.
-- **Phase 2 — Pixel UI & manual two-image mode (Done):** Native Pixel Material 3 redesign, zero-permission Photo Picker, interactive 9:19.5 crop screen, separate `:wallpaper` process, explicit broadcast reload, and `<= 512 px` UI thumbnails.
-- **Phase 3 — One-image auto mode, signing, shrinking & in-app updates (Current):** One-image auto mode using per-pixel Oklab lightness/chroma remapping (`Soft` and `Flip` styles, live `Strength` slider), R8 minification & resource shrinking, GitHub-hosted keystore generation, signed CI/release APKs, and in-app update checks in Settings.
-- **Phase 4 — Blur & dim controls:** Optional per-mode blur and dimming transforms.
-- **Phase 5 — Manual accent override:** Custom Material You seed / accent color overrides hooked into `DayfallEngine.onComputeColors()`.
-- **Phase 6 — Saved pairs library:** Save, organize, and quickly switch between multiple light/dark wallpaper pairs.
-- **Phase 7 — Wallppr import:** Import existing paired wallpaper packs from Wallppr.
-
----
-
-## Project Structure
-
-```text
-app/src/main/java/com/samfoundsus/dayfall/
-├── MainActivity.kt                  # Edge-to-edge activity, Photo Picker & screen routing
-├── data/
-│   ├── DayfallPreferences.kt        # Persisted mode, auto settings & update check timestamp
-│   └── WallpaperRepository.kt       # ImageDecoder/BitmapFactory decoding, crop save & thumbnails
-├── imagegen/
-│   └── OklabRemapper.kt             # Pure per-pixel Oklab lightness/chroma remapping
-├── service/
-│   └── DayfallWallpaperService.kt   # Dedicated :wallpaper process engine & WallpaperColors
-├── update/
-│   └── UpdateChecker.kt             # GitHub Releases API check using HttpURLConnection
-└── ui/
-    ├── HomeScreen.kt                # Pixel-style home screen with Two/One image modes
-    ├── CropScreen.kt                # Interactive 9:19.5 pinch-and-drag cropper
-    ├── SettingsScreen.kt            # About version & Check for updates screen
-    ├── HomeViewModel.kt             # UI state, live 360px preview remap & update checks
-    └── theme/                       # Dynamic color Material 3 theme & Roboto Flex typography
-```
+- **Two-image mode:** Pick separate light and dark photos with the zero-permission Android Photo Picker and crop each to your screen's 9:19.5 frame.
+- **One-image auto mode:** Pick a single photo and let Dayfall generate the opposite light or dark counterpart on device using per-pixel Oklab lightness and chroma remapping (`Soft` and `Flip` styles, live `Strength` slider).
+- **Draft & Apply workflow:** Every edit happens safely in a persisted draft and goes live only when you tap **Apply** (or **Set wallpaper**), with **Discard** and **Undo** support.
+- **Per-slot editor:** Adjust **Blur** (0–100), **Dim** (0–40% black overlay applied after blur), **Accent** (28 curated swatches + custom hue/saturation picker for Material You system theming), **Position**, and **Replace** with instant live previews.
+- **Saved Pairs Library:** Save up to 30 light/dark wallpaper pairs locally (source crops + thumbnails + metadata), load into draft with Undo, apply immediately, rename, duplicate, or delete with a 5-second Undo bar.
+- **Share from Gallery:** Share 1 or 2 images directly from any gallery app into Dayfall. Single images open in One-image crop; two images automatically assign Light and Dark by filename (`light` / `dark`) or mean Oklab lightness with a one-tap **Swap** button.
+- **Parallax:** Optional home-screen horizontal parallax shift (renders 12% wider and translates via `Matrix` in `onOffsetsChanged` with no animation loops, skipping lock-screen previews and single-page launchers).
+- **Home & lock screen control:** Reopen the system live wallpaper picker anytime via **Change screens** or **Settings → Home and lock screen**.
+- **Themed adaptive icon:** Minimal flat geometric vector adaptive icon with Android 13+ monochrome themed icon support and Android 12+ system splash screen.
 
 ---
 
@@ -46,11 +24,11 @@ app/src/main/java/com/samfoundsus/dayfall/
 
 ### Prerequisites
 - JDK 17+
-- Android SDK (`compileSdk 36`, `minSdk 26`)
+- Android SDK (`compileSdk 36`, `targetSdk 36`, `minSdk 26`)
 
 ### Build a Debug APK
 
-1. Ensure a local `debug.keystore` exists in the repository root (if not present, decode `debug.keystore.base64` or generate one):
+1. Ensure a local `debug.keystore` exists in the repository root (decode `debug.keystore.base64` or generate one):
 
    ```bash
    keytool -genkeypair -v -keystore debug.keystore \
@@ -71,43 +49,45 @@ app/src/main/java/com/samfoundsus/dayfall/
    ./gradlew :app:testDebugUnitTest
    ```
 
----
+4. Run release lint and R8 verification:
 
-## Downloading APKs from GitHub Actions
-
-Every push to any branch runs `.github/workflows/build-apk.yml`:
-
-1. Open your repository on GitHub and click the **Actions** tab.
-2. Open the latest **Build APK** workflow run.
-3. Under **Artifacts**, download `Dayfall-<versionName>.apk` (retained for 30 days) and install it on your device.
-
-Once the release signing secrets below are configured, every dev build and every tagged release uses the **same signing key**, so newer APKs always install directly over older ones without uninstalling.
+   ```bash
+   ./gradlew lintVitalRelease :app:minifyReleaseWithR8
+   ```
 
 ---
 
 ## Setting Up Release Signing (Directly on GitHub)
 
-You do **not** need Termux, Linux, or any local keystore tools. GitHub Actions generates your release keystore once in the cloud:
+GitHub Actions generates your release keystore once in the cloud—no local keystore tools required:
 
-1. In your GitHub repository, click the **Actions** tab.
-2. In the left sidebar, click **Create Release Keystore**.
-3. Click **Run workflow** (on the right) and confirm **Run workflow**.
-4. Wait for the run to turn green, then click into the completed workflow run.
-5. Under **Artifacts**, download `dayfall-release-keystore` (it expires automatically after 1 day) and save the `.p12` file somewhere safe **outside GitHub** (for example, your password manager or encrypted cloud drive).
-6. Scroll up to the workflow's **Summary** section and keep it open in a tab.
-7. Open **Settings → Secrets and variables → Actions** in a second tab and click **New repository secret** four times to add:
-   - `KEYSTORE_BASE64` — the full Base64 block from the job summary
-   - `KEYSTORE_PASSWORD` — the store password from the job summary
-   - `KEY_ALIAS` — `dayfall`
-   - `KEY_PASSWORD` — the key password from the job summary
-8. Return to the **Actions** tab, open the **Create Release Keystore** run, click the **⋯** menu in the top-right corner, and click **Delete workflow run** so the summary no longer exposes your keystore values.
+1. Open your repository on GitHub and click **Actions → Create Release Keystore → Run workflow**.
+2. Once the workflow finishes, download the `dayfall-release-keystore` artifact (expires after 1 day) and back up the `.p12` file somewhere safe **outside GitHub** (such as a password manager or encrypted cloud drive).
+3. Copy the four values from the workflow **Summary** into **Settings → Secrets and variables → Actions**:
+   - `KEYSTORE_BASE64`
+   - `KEYSTORE_PASSWORD`
+   - `KEY_ALIAS` (`dayfall`)
+   - `KEY_PASSWORD`
+4. Delete the completed **Create Release Keystore** workflow run so its summary no longer displays your keystore values.
 
-> **Warning:** Never lose your `.p12` keystore file or its passwords. Android verifies that every update is signed with the exact same certificate—if you lose the keystore and generate a new one, every user (including you) will have to **uninstall Dayfall and lose their saved wallpapers** before installing future updates. The workflow automatically refuses to run again once `KEYSTORE_BASE64` is configured.
+> **Keystore Backup Warning:** Never lose your `.p12` release keystore file or its passwords. Android requires every update to be signed with the exact same certificate. If you lose the keystore and create a new one, every user (including you) must **uninstall Dayfall—losing all saved drafts and library pairs—before installing future updates**. The workflow refuses to run again once `KEYSTORE_BASE64` is set.
 
 ---
 
-## Publishing a Release & In-App Updates
+## Publishing a Release
 
-See [`RELEASING.md`](RELEASING.md) for the quick release command (`git tag v0.2.0 && git push origin v0.2.0`).
+1. Commit and push all changes to your main branch.
+2. Create a GitHub Release with a version tag such as `v1.0.0` (or push the tag directly with `git tag v1.0.0 && git push origin v1.0.0`).
+3. The **Release APK** workflow builds the signed, R8-minified APK (`Dayfall-1.0.0.apk`), attaches it to the GitHub Release, and publishes its SHA-256 checksum in the workflow summary.
 
-> **Public Repository Requirement:** Dayfall's in-app update checker queries `https://api.github.com/repos/<OWNER>/<REPO>/releases/latest` without authentication (configured via `GITHUB_REPO` in `app/build.gradle.kts`, default `samfoundsus/Dayfall`). **Your GitHub repository must be public** for in-app update checks and browser APK downloads to work.
+Every regular push also runs **Build APK** and uploads an installable APK artifact retained for 30 days.
+
+---
+
+## How the Update Checker Works
+
+Dayfall checks `https://api.github.com/repos/samfoundsus/Dayfall/releases/latest` (configured via `GITHUB_REPO` in `app/build.gradle.kts`) using Android's built-in `HttpURLConnection`:
+
+- **Automatic checks:** Enabled by default in **Settings → Updates → Check automatically** and rate-limited to at most once every 24 hours on app launch—no background jobs, wake locks, or polling.
+- **Manual checks:** Tap **Settings → Updates → Check for updates** at any time.
+- **Public repository required:** Because the checker makes unauthenticated read-only requests to the GitHub Releases API, the repository must be public for update checks and browser APK downloads to work.

@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 plugins {
   alias(libs.plugins.android.application)
@@ -19,7 +21,9 @@ android {
     versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
     versionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.1.0"
 
+    val buildDate = LocalDate.now(ZoneOffset.UTC).toString()
     buildConfigField("String", "GITHUB_REPO", "\"samfoundsus/Dayfall\"")
+    buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

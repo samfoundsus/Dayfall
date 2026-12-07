@@ -73,11 +73,24 @@ class LiveWallpaperStore(private val context: Context) {
         }
     }
 
+    fun isLiveParallaxEnabled(): Boolean {
+        val file = getLiveAccentsFile()
+        if (!file.exists() || file.length() == 0L) return false
+        return try {
+            val line = file.readLines().firstOrNull { it.startsWith(PARALLAX_KEY_PREFIX) } ?: return false
+            line.substring(PARALLAX_KEY_PREFIX.length).trim().equals("true", ignoreCase = true)
+        } catch (e: Exception) {
+            Log.e(LOG_TAG, "Failed reading live parallax flag", e)
+            false
+        }
+    }
+
     fun getLiveFileStamp(isDark: Boolean): Long {
         val file = getLiveFile(isDark)
         val filePart = if (!file.exists()) 0L else (file.lastModified() * 31L) xor file.length()
         val accentPart = (getLiveAccentArgb(isDark)?.toLong() ?: -1L) * 131L
-        return filePart xor accentPart
+        val parallaxPart = if (isLiveParallaxEnabled()) 1_000_003L else 0L
+        return filePart xor accentPart xor parallaxPart
     }
 
     /**
@@ -123,6 +136,7 @@ class LiveWallpaperStore(private val context: Context) {
         renderDark: () -> LiveSlotCommit?,
         lightAccentArgb: Int? = null,
         darkAccentArgb: Int? = null,
+        parallaxEnabled: Boolean = false,
         sendReloadBroadcast: Boolean = true,
     ): Boolean {
         val lightTmp = File(context.filesDir, LIGHT_TEMP_FILE_NAME)
@@ -182,8 +196,8 @@ class LiveWallpaperStore(private val context: Context) {
                 }
             }
 
-            // Stage 2b: write live_accents.tmp next to image temp files before atomic commit.
-            if (!writeLiveAccentsFile(accentsTmp, lightAccentArgb, darkAccentArgb)) {
+            // Stage 2b: write live_accents.tmp (accents + parallax flag) before atomic commit.
+            if (!writeLiveAccentsFile(accentsTmp, lightAccentArgb, darkAccentArgb, parallaxEnabled)) {
                 cleanupTemps()
                 return false
             }
@@ -298,6 +312,7 @@ class LiveWallpaperStore(private val context: Context) {
         targetFile: File,
         lightAccentArgb: Int?,
         darkAccentArgb: Int?,
+        parallaxEnabled: Boolean,
     ): Boolean {
         val lightValue = lightAccentArgb?.let {
             String.format("%08X", AccentColors.opaqueArgb(it))
@@ -305,7 +320,7 @@ class LiveWallpaperStore(private val context: Context) {
         val darkValue = darkAccentArgb?.let {
             String.format("%08X", AccentColors.opaqueArgb(it))
         } ?: ACCENT_AUTO_VALUE
-        val content = "light=$lightValue\ndark=$darkValue\n"
+        val content = "light=$lightValue\ndark=$darkValue\n$PARALLAX_KEY_PREFIX$parallaxEnabled\n"
         return try {
             targetFile.writeText(content)
             true
@@ -407,6 +422,7 @@ class LiveWallpaperStore(private val context: Context) {
         private const val LIVE_ACCENTS_FILE_NAME = "live_accents.txt"
         private const val LIVE_ACCENTS_TEMP_FILE_NAME = "live_accents.tmp"
         private const val ACCENT_AUTO_VALUE = "auto"
+        private const val PARALLAX_KEY_PREFIX = "parallax="
 
         private const val JPEG_QUALITY = 95
         private const val THUMBNAIL_JPEG_QUALITY = 85

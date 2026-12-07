@@ -2,10 +2,12 @@ package com.samfoundsus.dayfall
 
 import com.samfoundsus.dayfall.data.AccentColors
 import com.samfoundsus.dayfall.data.AutoStyle
+import com.samfoundsus.dayfall.data.DetectedSlotRole
 import com.samfoundsus.dayfall.data.DraftState
 import com.samfoundsus.dayfall.data.LibraryRepository
 import com.samfoundsus.dayfall.data.SavedPair
 import com.samfoundsus.dayfall.data.SavedPairJson
+import com.samfoundsus.dayfall.data.ShareImportHelper
 import com.samfoundsus.dayfall.data.SlotDraft
 import com.samfoundsus.dayfall.data.SlotOrigin
 import com.samfoundsus.dayfall.data.WallpaperMode
@@ -13,6 +15,8 @@ import com.samfoundsus.dayfall.data.WallpaperRepository
 import com.samfoundsus.dayfall.imagegen.FastBlur
 import com.samfoundsus.dayfall.imagegen.NormalizedCropRect
 import com.samfoundsus.dayfall.imagegen.OklabRemapper
+import com.samfoundsus.dayfall.imagegen.WallpaperPipeline
+import com.samfoundsus.dayfall.service.ParallaxMath
 import com.samfoundsus.dayfall.ui.clampCropOffset
 import com.samfoundsus.dayfall.ui.computeBaseFillScale
 import com.samfoundsus.dayfall.ui.computeInitialCropTransform
@@ -312,17 +316,20 @@ class DayfallUnitTest {
                 origin = SlotOrigin.SOURCE,
                 crop = NormalizedCropRect(0.1f, 0.2f, 0.9f, 0.85f),
                 blur = 25,
+                dim = 18,
                 accentArgb = 0xFF009688.toInt(),
             ),
             darkSlot = SlotDraft(
                 origin = SlotOrigin.AUTO,
                 crop = NormalizedCropRect(0f, 0f, 1f, 1f),
                 blur = 60,
+                dim = 35,
                 accentArgb = null,
             ),
             autoSourceIsDark = false,
             autoStyle = AutoStyle.FLIP,
             autoStrength = 72,
+            parallaxEnabled = true,
         )
 
         val serialized = SavedPairJson.toMap(pair)
@@ -337,9 +344,11 @@ class DayfallUnitTest {
         assertEquals(pair.autoSourceIsDark, parsed.autoSourceIsDark)
         assertEquals(pair.autoStyle, parsed.autoStyle)
         assertEquals(pair.autoStrength, parsed.autoStrength)
+        assertEquals(pair.parallaxEnabled, parsed.parallaxEnabled)
 
         assertEquals(pair.lightSlot.origin, parsed.lightSlot.origin)
         assertEquals(pair.lightSlot.blur, parsed.lightSlot.blur)
+        assertEquals(pair.lightSlot.dim, parsed.lightSlot.dim)
         assertEquals(pair.lightSlot.accentArgb, parsed.lightSlot.accentArgb)
         assertEquals(pair.lightSlot.crop.left, parsed.lightSlot.crop.left, 0.0001f)
         assertEquals(pair.lightSlot.crop.top, parsed.lightSlot.crop.top, 0.0001f)
@@ -348,6 +357,7 @@ class DayfallUnitTest {
 
         assertEquals(pair.darkSlot.origin, parsed.darkSlot.origin)
         assertEquals(pair.darkSlot.blur, parsed.darkSlot.blur)
+        assertEquals(pair.darkSlot.dim, parsed.darkSlot.dim)
         assertNull(parsed.darkSlot.accentArgb)
 
         assertNull(SavedPairJson.fromMap(emptyMap()))
@@ -381,5 +391,83 @@ class DayfallUnitTest {
         assertEquals("1 KB", LibraryRepository.formatStorageBytes(500L))
         assertEquals("256 KB", LibraryRepository.formatStorageBytes(256L * 1024L))
         assertEquals("2.5 MB", LibraryRepository.formatStorageBytes((2.5 * 1024 * 1024).toLong()))
+    }
+
+    @Test
+    fun `share import helper detects light and dark roles by filename and falls back to lightness`() {
+        assertEquals(DetectedSlotRole.LIGHT, ShareImportHelper.detectRoleFromFileName("desert_light.jpg"))
+        assertEquals(DetectedSlotRole.DARK, ShareImportHelper.detectRoleFromFileName("IMG_DARK_MODE.PNG"))
+        assertNull(ShareImportHelper.detectRoleFromFileName("light_and_dark.jpg"))
+        assertNull(ShareImportHelper.detectRoleFromFileName("IMG_20261207_001.jpg"))
+        assertNull(ShareImportHelper.detectRoleFromFileName(null))
+
+        // Explicit filenames take precedence even if lightness values are inverted.
+        assertEquals(
+            1 to 0,
+            ShareImportHelper.assignTwoImageRoles(
+                firstName = "wall_dark.jpg",
+                secondName = "wall_light.jpg",
+                firstMeanLightness = 0.8f,
+                secondMeanLightness = 0.2f,
+            ),
+        )
+
+        // Single filename match determines both slots.
+        assertEquals(
+            0 to 1,
+            ShareImportHelper.assignTwoImageRoles(
+                firstName = "morning_light.webp",
+                secondName = "IMG_4821.webp",
+                firstMeanLightness = 0.3f,
+                secondMeanLightness = 0.9f,
+            ),
+        )
+
+        // Ambiguous or neutral names fall back to mean Oklab lightness (brighter = Light).
+        assertEquals(
+            1 to 0,
+            ShareImportHelper.assignTwoImageRoles(
+                firstName = "IMG_001.jpg",
+                secondName = "IMG_002.jpg",
+                firstMeanLightness = 0.22f,
+                secondMeanLightness = 0.78f,
+            ),
+        )
+    }
+
+    @Test
+    fun `parallax math gates lock preview and single page launchers and translates smoothly`() {
+        assertEquals(1080, ParallaxMath.targetWidthForParallax(1080, parallaxEnabled = false))
+        assertEquals(1210, ParallaxMath.targetWidthForParallax(1080, parallaxEnabled = true))
+
+        assertFalse(ParallaxMath.shouldApplyParallax(parallaxEnabled = false, isLockPreview = false, xOffsetStep = 0.25f))
+        assertFalse(ParallaxMath.shouldApplyParallax(parallaxEnabled = true, isLockPreview = true, xOffsetStep = 0.25f))
+        assertFalse(ParallaxMath.shouldApplyParallax(parallaxEnabled = true, isLockPreview = false, xOffsetStep = 0f))
+        assertFalse(ParallaxMath.shouldApplyParallax(parallaxEnabled = true, isLockPreview = false, xOffsetStep = 1f))
+        assertFalse(ParallaxMath.shouldApplyParallax(parallaxEnabled = true, isLockPreview = false, xOffsetStep = Float.NaN))
+        assertTrue(ParallaxMath.shouldApplyParallax(parallaxEnabled = true, isLockPreview = false, xOffsetStep = 0.333f))
+
+        // 1210x2400 bitmap on 1080x2400 screen -> extraWidth = 130 px.
+        val atLeft = ParallaxMath.computeDrawTransform(1210, 2400, 1080, 2400, parallaxActive = true, xOffset = 0f)
+        val atCenter = ParallaxMath.computeDrawTransform(1210, 2400, 1080, 2400, parallaxActive = true, xOffset = 0.5f)
+        val atRight = ParallaxMath.computeDrawTransform(1210, 2400, 1080, 2400, parallaxActive = true, xOffset = 1f)
+        val clamped = ParallaxMath.computeDrawTransform(1210, 2400, 1080, 2400, parallaxActive = true, xOffset = 1.8f)
+        val inactive = ParallaxMath.computeDrawTransform(1210, 2400, 1080, 2400, parallaxActive = false, xOffset = 0f)
+
+        assertEquals(1f, atLeft.scale, 0.0001f)
+        assertEquals(0f, atLeft.dx, 0.01f)
+        assertEquals(-65f, atCenter.dx, 0.01f)
+        assertEquals(-130f, atRight.dx, 0.01f)
+        assertEquals(-130f, clamped.dx, 0.01f)
+        assertEquals(-65f, inactive.dx, 0.01f)
+    }
+
+    @Test
+    fun `dimAlpha clamps between 0 and 40 percent`() {
+        assertEquals(0, WallpaperPipeline.dimAlpha(-10))
+        assertEquals(0, WallpaperPipeline.dimAlpha(0))
+        assertEquals(51, WallpaperPipeline.dimAlpha(20))
+        assertEquals(102, WallpaperPipeline.dimAlpha(40))
+        assertEquals(102, WallpaperPipeline.dimAlpha(80))
     }
 }

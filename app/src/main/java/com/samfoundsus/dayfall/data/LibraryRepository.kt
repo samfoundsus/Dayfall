@@ -25,6 +25,7 @@ data class SavedPair(
     val autoSourceIsDark: Boolean,
     val autoStyle: AutoStyle,
     val autoStrength: Int,
+    val parallaxEnabled: Boolean = false,
 ) {
     fun toDraftState(nextRevision: Long, appliedRevision: Long): DraftState {
         return DraftState(
@@ -34,6 +35,7 @@ data class SavedPair(
             autoSourceIsDark = autoSourceIsDark,
             autoStyle = autoStyle,
             autoStrength = autoStrength,
+            parallaxEnabled = parallaxEnabled,
             draftRevision = nextRevision,
             appliedRevision = appliedRevision,
             sourcePairId = id,
@@ -63,6 +65,7 @@ object SavedPairJson {
     private const val KEY_AUTO_SOURCE_IS_DARK = "autoSourceIsDark"
     private const val KEY_AUTO_STYLE = "autoStyle"
     private const val KEY_AUTO_STRENGTH = "autoStrength"
+    private const val KEY_PARALLAX_ENABLED = "parallaxEnabled"
 
     private const val KEY_ORIGIN = "origin"
     private const val KEY_CROP_L = "cropLeft"
@@ -70,6 +73,7 @@ object SavedPairJson {
     private const val KEY_CROP_R = "cropRight"
     private const val KEY_CROP_B = "cropBottom"
     private const val KEY_BLUR = "blur"
+    private const val KEY_DIM = "dim"
     private const val KEY_ACCENT_ARGB = "accentArgb"
 
     fun toJson(pair: SavedPair): JSONObject = mapToJsonObject(toMap(pair))
@@ -98,6 +102,7 @@ object SavedPairJson {
             KEY_AUTO_SOURCE_IS_DARK to pair.autoSourceIsDark,
             KEY_AUTO_STYLE to pair.autoStyle.name,
             KEY_AUTO_STRENGTH to pair.autoStrength.coerceIn(0, 100),
+            KEY_PARALLAX_ENABLED to pair.parallaxEnabled,
         )
     }
 
@@ -119,6 +124,7 @@ object SavedPairJson {
         val autoStrength = ((map[KEY_AUTO_STRENGTH] as? Number)?.toInt()
             ?: DayfallPreferences.DEFAULT_AUTO_STRENGTH).coerceIn(0, 100)
         val autoSourceIsDark = (map[KEY_AUTO_SOURCE_IS_DARK] as? Boolean) ?: false
+        val parallaxEnabled = (map[KEY_PARALLAX_ENABLED] as? Boolean) ?: false
 
         @Suppress("UNCHECKED_CAST")
         val lightSlot = (map[KEY_LIGHT_SLOT] as? Map<String, Any?>)?.let(::slotFromMap) ?: SlotDraft()
@@ -137,6 +143,7 @@ object SavedPairJson {
             autoSourceIsDark = autoSourceIsDark,
             autoStyle = autoStyle,
             autoStrength = autoStrength,
+            parallaxEnabled = parallaxEnabled,
         )
     }
 
@@ -149,6 +156,7 @@ object SavedPairJson {
             KEY_CROP_R to crop.right.toDouble(),
             KEY_CROP_B to crop.bottom.toDouble(),
             KEY_BLUR to slot.blur.coerceIn(0, 100),
+            KEY_DIM to slot.dim.coerceIn(0, 40),
         ).apply {
             if (slot.accentArgb != null) {
                 put(KEY_ACCENT_ARGB, AccentColors.opaqueArgb(slot.accentArgb))
@@ -167,11 +175,13 @@ object SavedPairJson {
             bottom = (map[KEY_CROP_B] as? Number)?.toFloat() ?: 1f,
         ).clamped()
         val blur = ((map[KEY_BLUR] as? Number)?.toInt() ?: 0).coerceIn(0, 100)
+        val dim = ((map[KEY_DIM] as? Number)?.toInt() ?: 0).coerceIn(0, 40)
         val accentArgb = (map[KEY_ACCENT_ARGB] as? Number)?.toInt()?.let(AccentColors::opaqueArgb)
         return SlotDraft(
             origin = origin,
             crop = crop,
             blur = blur,
+            dim = dim,
             accentArgb = accentArgb,
         )
     }
@@ -291,6 +301,7 @@ class LibraryRepository(
             autoSourceIsDark = draft.autoSourceIsDark,
             autoStyle = draft.autoStyle,
             autoStrength = draft.autoStrength,
+            parallaxEnabled = draft.parallaxEnabled,
         )
 
         val tempDir = File(libraryDir, ".tmp_$id")
@@ -336,6 +347,7 @@ class LibraryRepository(
             autoSourceIsDark = draft.autoSourceIsDark,
             autoStyle = draft.autoStyle,
             autoStrength = draft.autoStrength,
+            parallaxEnabled = draft.parallaxEnabled,
         )
 
         val token = UUID.randomUUID().toString()

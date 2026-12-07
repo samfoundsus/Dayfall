@@ -2,6 +2,7 @@ package com.samfoundsus.dayfall
 
 import android.app.WallpaperManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
@@ -35,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -45,7 +47,9 @@ import com.samfoundsus.dayfall.ui.CropScreen
 import com.samfoundsus.dayfall.ui.EditorTool
 import com.samfoundsus.dayfall.ui.HomeScreen
 import com.samfoundsus.dayfall.ui.HomeViewModel
+import com.samfoundsus.dayfall.ui.OpenSourceLicensesScreen
 import com.samfoundsus.dayfall.ui.SettingsScreen
+import com.samfoundsus.dayfall.ui.ShareImportBottomSheet
 import com.samfoundsus.dayfall.ui.editor.SlotEditorScreen
 import com.samfoundsus.dayfall.ui.library.LibraryScreen
 import com.samfoundsus.dayfall.ui.library.LibraryViewModel
@@ -59,6 +63,7 @@ private enum class AppRoute {
     HOME,
     LIBRARY,
     SETTINGS,
+    LICENSES,
 }
 
 class MainActivity : ComponentActivity() {
@@ -76,6 +81,10 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         viewModel.refreshStatus()
+
+        if (savedInstanceState == null) {
+            handleShareIntent(intent)
+        }
 
         setContent {
             DayfallTheme {
@@ -223,9 +232,24 @@ class MainActivity : ComponentActivity() {
 
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) {
-                            viewModel.refreshStatus()
-                            libraryViewModel.syncAppliedPairId()
+                        when (event) {
+                            Lifecycle.Event.ON_START -> {
+                                viewModel.reloadUiBitmapsOnResume()
+                                if (currentRoute == AppRoute.LIBRARY) {
+                                    libraryViewModel.reloadThumbnailsIfNeeded()
+                                }
+                            }
+                            Lifecycle.Event.ON_RESUME -> {
+                                viewModel.refreshStatus()
+                                libraryViewModel.syncAppliedPairId()
+                            }
+                            Lifecycle.Event.ON_STOP -> {
+                                if (!isChangingConfigurations) {
+                                    viewModel.releaseUiBitmapsForBackground()
+                                    libraryViewModel.releaseThumbnailsForBackground()
+                                }
+                            }
+                            else -> Unit
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -252,8 +276,10 @@ class MainActivity : ComponentActivity() {
                             snackbarHostState = snackbarHostState,
                             onClose = viewModel::onEditorCancel,
                             onBlurChanged = viewModel::onEditorBlurChanged,
+                            onDimChanged = viewModel::onEditorDimChanged,
                             onAccentChanged = viewModel::onEditorAccentChanged,
                             onSelectBlurTool = { viewModel.onEditorToolSelected(EditorTool.BLUR) },
+                            onSelectDimTool = { viewModel.onEditorToolSelected(EditorTool.DIM) },
                             onSelectAccentTool = { viewModel.onEditorToolSelected(EditorTool.ACCENT) },
                             onSelectPositionTool = { viewModel.onEditorToolSelected(EditorTool.POSITION) },
                             onSelectReplaceTool = {
@@ -315,12 +341,14 @@ class MainActivity : ComponentActivity() {
                                     SettingsScreen(
                                         updateState = uiState.updateState,
                                         autoCheckUpdates = uiState.autoCheckUpdates,
+                                        parallaxEnabled = uiState.draft.parallaxEnabled,
                                         hasUnappliedChanges = uiState.draft.hasUnappliedChanges,
                                         savedPairCount = libraryUiState.pairCount,
                                         libraryStorageBytes = libraryUiState.storageBytes,
                                         snackbarHostState = snackbarHostState,
                                         onNavigateBack = { currentRoute = AppRoute.HOME },
                                         onOpenWallpaperScreens = ::openWallpaperScreens,
+                                        onParallaxChanged = viewModel::onParallaxChanged,
                                         onResetDraftToLive = viewModel::onDiscardDraft,
                                         onOpenLibrary = {
                                             libraryViewModel.refreshLibrary()
@@ -329,7 +357,14 @@ class MainActivity : ComponentActivity() {
                                         onClearLibrary = libraryViewModel::requestClearLibrary,
                                         onCheckForUpdates = viewModel::checkForUpdatesManually,
                                         onAutoCheckUpdatesChanged = viewModel::onAutoCheckUpdatesChanged,
+                                        onOpenLicenses = { currentRoute = AppRoute.LICENSES },
                                         onOpenUrl = ::openUrlInBrowser,
+                                    )
+                                }
+
+                                AppRoute.LICENSES -> {
+                                    OpenSourceLicensesScreen(
+                                        onNavigateBack = { currentRoute = AppRoute.SETTINGS },
                                     )
                                 }
 
@@ -421,13 +456,85 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 }
+
+                val activeShareImport = uiState.shareImportSession
+                if (activeShareImport != null) {
+                    ShareImportBottomSheet(
+                        session = activeShareImport,
+                        onDismiss = viewModel::onDismissShareImport,
+                        onSwapTwoImages = viewModel::onSwapShareImportImages,
+                        onConfirmImport = viewModel::onConfirmShareImport,
+                    )
+                }
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            viewModel.releaseUiBitmapsForBackground()
+            libraryViewModel.releaseThumbnailsForBackground()
+        }
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        val uris = extractSharedImageUris(intent, action)
+        if (uris.isNotEmpty()) {
+            viewModel.onSharedUrisReceived(uris)
+        }
+    }
+
+    private fun extractSharedImageUris(intent: Intent, action: String): List<Uri> {
+        val result = ArrayList<Uri>()
+        when (action) {
+            Intent.ACTION_SEND -> {
+                val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (uri != null) {
+                    result.add(uri)
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                if (list != null) {
+                    result.addAll(list)
+                }
+            }
+            else -> return emptyList()
+        }
+
+        if (result.isEmpty()) {
+            val clipData = intent.clipData
+            if (clipData != null) {
+                for (i in 0 until clipData.itemCount) {
+                    clipData.getItemAt(i)?.uri?.let(result::add)
+                }
+            }
+        }
+        return result
+    }
+
     private fun openUrlInBrowser(url: String) {
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
         } catch (_: ActivityNotFoundException) {
             // Ignore silently if no browser can handle the link.
         }

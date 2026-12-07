@@ -4,11 +4,13 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,7 +21,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,8 +69,10 @@ fun SlotEditorScreen(
     snackbarHostState: SnackbarHostState,
     onClose: () -> Unit,
     onBlurChanged: (Int) -> Unit,
+    onDimChanged: (Int) -> Unit,
     onAccentChanged: (Int?) -> Unit,
     onSelectBlurTool: () -> Unit,
+    onSelectDimTool: () -> Unit,
     onSelectAccentTool: () -> Unit,
     onSelectPositionTool: () -> Unit,
     onSelectReplaceTool: () -> Unit,
@@ -129,9 +135,11 @@ fun SlotEditorScreen(
             EditorBottomControls(
                 session = session,
                 onBlurChanged = onBlurChanged,
+                onDimChanged = onDimChanged,
                 onAccentChanged = onAccentChanged,
                 onOpenMoreColors = { showAccentColorsSheet = true },
                 onSelectBlurTool = onSelectBlurTool,
+                onSelectDimTool = onSelectDimTool,
                 onSelectAccentTool = onSelectAccentTool,
                 onSelectPositionTool = onSelectPositionTool,
                 onSelectReplaceTool = onSelectReplaceTool,
@@ -209,9 +217,11 @@ fun SlotEditorScreen(
 private fun EditorBottomControls(
     session: EditorSession,
     onBlurChanged: (Int) -> Unit,
+    onDimChanged: (Int) -> Unit,
     onAccentChanged: (Int?) -> Unit,
     onOpenMoreColors: () -> Unit,
     onSelectBlurTool: () -> Unit,
+    onSelectDimTool: () -> Unit,
     onSelectAccentTool: () -> Unit,
     onSelectPositionTool: () -> Unit,
     onSelectReplaceTool: () -> Unit,
@@ -267,6 +277,41 @@ private fun EditorBottomControls(
                     }
                 }
 
+                EditorTool.DIM -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tool_dim),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.format_percent, session.workingSlot.dim),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("editor_dim_value"),
+                            )
+                        }
+
+                        Slider(
+                            value = session.workingSlot.dim.toFloat(),
+                            onValueChange = { onDimChanged(it.roundToInt()) },
+                            valueRange = 0f..40f,
+                            enabled = !session.isSaving,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("editor_dim_slider"),
+                        )
+                    }
+                }
+
                 EditorTool.ACCENT -> {
                     AccentToolPanel(
                         selectedAccentArgb = session.workingSlot.accentArgb,
@@ -282,10 +327,12 @@ private fun EditorBottomControls(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -296,6 +343,15 @@ private fun EditorBottomControls(
                         enabled = !session.isSaving,
                         onClick = onSelectBlurTool,
                         testTag = "editor_tool_blur",
+                    )
+
+                    EditorToolButton(
+                        iconRes = R.drawable.ic_brightness,
+                        label = stringResource(R.string.tool_dim),
+                        selected = session.selectedTool == EditorTool.DIM,
+                        enabled = !session.isSaving,
+                        onClick = onSelectDimTool,
+                        testTag = "editor_tool_dim",
                     )
 
                     EditorToolButton(
@@ -325,6 +381,8 @@ private fun EditorBottomControls(
                         testTag = "editor_tool_replace",
                     )
                 }
+
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Button(
                     onClick = onDone,

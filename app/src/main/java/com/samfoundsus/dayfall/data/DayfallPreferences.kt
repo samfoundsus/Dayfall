@@ -24,10 +24,11 @@ data class SlotDraft(
     val origin: SlotOrigin = SlotOrigin.PLACEHOLDER,
     val crop: NormalizedCropRect = NormalizedCropRect(),
     val blur: Int = 0,
+    val dim: Int = 0,
     val accentArgb: Int? = null,
 ) {
     val isUneditedPlaceholderImage: Boolean
-        get() = origin == SlotOrigin.PLACEHOLDER && blur == 0 && isFullCrop(crop)
+        get() = origin == SlotOrigin.PLACEHOLDER && blur == 0 && dim == 0 && isFullCrop(crop)
 
     val isUneditedPlaceholder: Boolean
         get() = isUneditedPlaceholderImage && accentArgb == null
@@ -45,6 +46,7 @@ data class DraftState(
     val autoSourceIsDark: Boolean = false,
     val autoStyle: AutoStyle = AutoStyle.SOFT,
     val autoStrength: Int = DayfallPreferences.DEFAULT_AUTO_STRENGTH,
+    val parallaxEnabled: Boolean = false,
     val draftRevision: Long = 0L,
     val appliedRevision: Long = 0L,
     val sourcePairId: String? = null,
@@ -158,6 +160,7 @@ class DayfallPreferences(context: Context) {
             autoSourceIsDark = prefs.getBoolean("${prefix}auto_source_is_dark", false),
             autoStyle = style,
             autoStrength = prefs.getInt("${prefix}auto_strength", DEFAULT_AUTO_STRENGTH).coerceIn(0, 100),
+            parallaxEnabled = prefs.getBoolean("${prefix}parallax_enabled", false),
             draftRevision = prefs.getLong("${prefix}draft_rev", 0L),
             appliedRevision = prefs.getLong("${prefix}applied_rev", 0L),
             sourcePairId = prefs.getString("${prefix}source_pair_id", null)?.takeIf { it.isNotBlank() },
@@ -171,6 +174,7 @@ class DayfallPreferences(context: Context) {
             putBoolean("${prefix}auto_source_is_dark", state.autoSourceIsDark)
             putString("${prefix}auto_style", state.autoStyle.name)
             putInt("${prefix}auto_strength", state.autoStrength.coerceIn(0, 100))
+            putBoolean("${prefix}parallax_enabled", state.parallaxEnabled)
             putLong("${prefix}draft_rev", state.draftRevision)
             putLong("${prefix}applied_rev", state.appliedRevision)
             if (state.sourcePairId != null) {
@@ -195,13 +199,14 @@ class DayfallPreferences(context: Context) {
             bottom = prefs.getFloat("${prefix}crop_b", 1f),
         ).clamped()
         val blur = prefs.getInt("${prefix}blur", 0).coerceIn(0, 100)
+        val dim = prefs.getInt("${prefix}dim", 0).coerceIn(0, 40)
         val hasAccent = prefs.getBoolean("${prefix}has_accent", false)
         val accentArgb = if (hasAccent) {
             AccentColors.opaqueArgb(prefs.getInt("${prefix}accent_argb", 0))
         } else {
             null
         }
-        return SlotDraft(origin = origin, crop = crop, blur = blur, accentArgb = accentArgb)
+        return SlotDraft(origin = origin, crop = crop, blur = blur, dim = dim, accentArgb = accentArgb)
     }
 
     private fun writeSlot(
@@ -216,6 +221,7 @@ class DayfallPreferences(context: Context) {
         editor.putFloat("${prefix}crop_r", c.right)
         editor.putFloat("${prefix}crop_b", c.bottom)
         editor.putInt("${prefix}blur", slot.blur.coerceIn(0, 100))
+        editor.putInt("${prefix}dim", slot.dim.coerceIn(0, 40))
         if (slot.accentArgb != null) {
             editor.putBoolean("${prefix}has_accent", true)
             editor.putInt("${prefix}accent_argb", AccentColors.opaqueArgb(slot.accentArgb))

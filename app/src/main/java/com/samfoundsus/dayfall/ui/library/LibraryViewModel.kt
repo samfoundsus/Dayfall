@@ -13,6 +13,7 @@ import com.samfoundsus.dayfall.data.SavedPair
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -93,6 +94,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             allLoadedPairs = loaded.first
             val visible = allLoadedPairs.filter { it.id !in pendingDeleteIds }
             val activeId = preferences.appliedPairId?.takeIf { id -> visible.any { it.id == id } }
+            val previousThumbs = _uiState.value.thumbnails
             _uiState.update { state ->
                 state.copy(
                     pairs = visible,
@@ -101,6 +103,25 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     storageBytes = loaded.third,
                 )
             }
+            scheduleRecycleThumbnails(previousThumbs, keep = loaded.second)
+        }
+    }
+
+    /**
+     * Releases all cached library thumbnail bitmaps when the UI moves to background or under
+     * memory pressure. Thumbnails reload automatically when returning to the foreground.
+     */
+    fun releaseThumbnailsForBackground() {
+        val previous = _uiState.value.thumbnails
+        if (previous.isEmpty()) return
+        _uiState.update { it.copy(thumbnails = emptyMap()) }
+        scheduleRecycleThumbnails(previous, keep = emptyMap())
+    }
+
+    fun reloadThumbnailsIfNeeded() {
+        val state = _uiState.value
+        if (state.pairs.isNotEmpty() && state.thumbnails.isEmpty()) {
+            refreshLibrary()
         }
     }
 
@@ -282,7 +303,35 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 libraryRepo.deletePairFiles(leftover)
             }
         }
+        _uiState.value.thumbnails.values.forEach { (light, dark) ->
+            light?.takeIf { !it.isRecycled }?.recycle()
+            dark?.takeIf { !it.isRecycled }?.recycle()
+        }
         super.onCleared()
+    }
+
+    private fun scheduleRecycleThumbnails(
+        old: Map<String, Pair<Bitmap?, Bitmap?>>,
+        keep: Map<String, Pair<Bitmap?, Bitmap?>>,
+    ) {
+        if (old.isEmpty()) return
+        val keptSet = HashSet<Bitmap>()
+        keep.values.forEach { (l, d) ->
+            if (l != null) keptSet.add(l)
+            if (d != null) keptSet.add(d)
+        }
+        val toRecycle = ArrayList<Bitmap>()
+        old.values.forEach { (l, d) ->
+            if (l != null && !l.isRecycled && l !in keptSet) toRecycle.add(l)
+            if (d != null && !d.isRecycled && d !in keptSet) toRecycle.add(d)
+        }
+        if (toRecycle.isEmpty()) return
+        viewModelScope.launch {
+            delay(100L)
+            toRecycle.forEach { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
     }
 
     private fun flushAnyExistingPendingDelete() {

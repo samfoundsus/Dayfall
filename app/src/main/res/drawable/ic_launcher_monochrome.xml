@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left half filled solid, 44dp diameter centered at (54, 54) -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M54,32 A22,22 0 0,0 54,76 Z" />
+    <!-- 44dp outer diameter circle outline with 3dp stroke (radius 20.5 + 1.5 = 22) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#000000"
+        android:strokeWidth="3"
+        android:pathData="M54,33.5 A20.5,20.5 0 1,0 54,74.5 A20.5,20.5 0 1,0 54,33.5 Z" />
+</vector>

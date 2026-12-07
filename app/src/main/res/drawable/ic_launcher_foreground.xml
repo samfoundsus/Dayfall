@@ -1,8 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/img_dayfall_icon_1796614076079"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left half: warm day (#FBBC04), 44dp diameter circle centered at (54, 54) -->
+    <path
+        android:fillColor="#FBBC04"
+        android:pathData="M54,32 A22,22 0 0,0 54,76 Z" />
+    <!-- Right half: deep indigo night (#1A237E) -->
+    <path
+        android:fillColor="#1A237E"
+        android:pathData="M54,32 A22,22 0 0,1 54,76 Z" />
+    <!-- Moon dot: 9dp diameter centered at (62, 48) inside the night half -->
+    <path
+        android:fillColor="#FBBC04"
+        android:pathData="M62,43.5 A4.5,4.5 0 1,0 62,52.5 A4.5,4.5 0 1,0 62,43.5 Z" />
+</vector>

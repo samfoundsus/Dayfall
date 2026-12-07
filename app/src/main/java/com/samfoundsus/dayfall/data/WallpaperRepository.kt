@@ -15,6 +15,8 @@ class WallpaperRepository(context: Context) {
 
     fun getAccentArgb(isDark: Boolean): Int? = liveStore.getLiveAccentArgb(isDark)
 
+    fun isParallaxEnabled(): Boolean = liveStore.isLiveParallaxEnabled()
+
     fun getScreenSize(): Pair<Int, Int> = liveStore.getScreenSize()
 
     fun getImage(

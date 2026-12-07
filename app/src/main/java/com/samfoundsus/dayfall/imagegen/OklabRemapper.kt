@@ -32,7 +32,14 @@ object OklabRemapper {
      * downscaled copy (~64 px wide). Mean L > 0.6 indicates a light source image.
      */
     fun detectIsLightSource(bitmap: Bitmap): Boolean {
-        if (bitmap.width <= 0 || bitmap.height <= 0) return true
+        return meanOklabLightness(bitmap) > LIGHT_SOURCE_THRESHOLD
+    }
+
+    /**
+     * Computes mean Oklab lightness (L in 0..1) over a downscaled ~64 px wide copy of [bitmap].
+     */
+    fun meanOklabLightness(bitmap: Bitmap): Float {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return 0.5f
 
         val sampleWidth = minOf(bitmap.width, DETECT_SAMPLE_WIDTH).coerceAtLeast(1)
         val sampleHeight = ((bitmap.height.toFloat() / bitmap.width.toFloat()) * sampleWidth)
@@ -48,7 +55,7 @@ object OklabRemapper {
         return try {
             val pixels = IntArray(scaled.width * scaled.height)
             scaled.getPixels(pixels, 0, scaled.width, 0, 0, scaled.width, scaled.height)
-            meanOklabLightness(pixels) > LIGHT_SOURCE_THRESHOLD
+            meanOklabLightness(pixels)
         } finally {
             if (scaled != bitmap && !scaled.isRecycled) {
                 scaled.recycle()

@@ -2,6 +2,7 @@ package com.samfoundsus.dayfall.imagegen
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
@@ -59,6 +60,7 @@ data class SlotRenderParams(
     val remapFlip: Boolean = false,
     val remapStrength: Float = 80f,
     val blur: Float = 0f,
+    val dim: Int = 0,
 )
 
 /**
@@ -68,10 +70,17 @@ data class SlotRenderParams(
  *   1. Crop & scale to target dimensions (center-crop preserving aspect ratio)
  *   2. Optional Oklab remap (for Auto slots in one-image mode)
  *   3. Optional blur (0..100, proportional to target width)
+ *   4. Optional dim (0..40% black overlay)
  */
 object WallpaperPipeline {
 
     private const val DEFAULT_PHONE_ASPECT = 9f / 19.5f
+    const val MAX_DIM_PERCENT = 40
+
+    fun dimAlpha(dimPercent: Int): Int {
+        val clamped = dimPercent.coerceIn(0, MAX_DIM_PERCENT)
+        return ((clamped / 100f) * 255f).roundToInt().coerceIn(0, 255)
+    }
 
     /**
      * Pure pipeline function shared by preview and full-resolution Apply rendering.
@@ -111,6 +120,20 @@ object WallpaperPipeline {
                 current.recycle()
             }
             current = blurred
+        }
+
+        // Stage 4: Optional black dim overlay (0..40% opacity) applied after blur.
+        val alpha = dimAlpha(params.dim)
+        if (alpha > 0) {
+            val target = if (current.isMutable) {
+                current
+            } else {
+                val copy = current.copy(Bitmap.Config.ARGB_8888, true)
+                if (!current.isRecycled) current.recycle()
+                copy
+            }
+            Canvas(target).drawColor(Color.argb(alpha, 0, 0, 0))
+            current = target
         }
 
         return current

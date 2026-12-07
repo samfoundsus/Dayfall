@@ -27,10 +27,15 @@
     public <init>(android.app.Application);
 }
 
-# Keep BuildConfig fields read at runtime (VERSION_NAME, GITHUB_REPO).
+# Keep BuildConfig fields read at runtime (VERSION_NAME, GITHUB_REPO, BUILD_DATE).
 -keep class com.example.BuildConfig { *; }
 
-# Keep persisted data enums intact for SharedPreferences name/valueOf lookups.
+# Keep Library JSON model classes and persisted data enums intact.
+-keep class com.samfoundsus.dayfall.data.SavedPair { *; }
+-keep class com.samfoundsus.dayfall.data.SavedPairJson { *; }
+-keep class com.samfoundsus.dayfall.data.SlotDraft { *; }
+-keep class com.samfoundsus.dayfall.data.DraftState { *; }
+-keep class com.samfoundsus.dayfall.imagegen.NormalizedCropRect { *; }
 -keepclassmembers enum com.samfoundsus.dayfall.data.* {
     public static **[] values();
     public static ** valueOf(java.lang.String);

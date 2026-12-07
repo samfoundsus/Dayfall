@@ -50,17 +50,20 @@ import com.samfoundsus.dayfall.update.ReleaseInfo
 fun SettingsScreen(
     updateState: UpdateUiState,
     autoCheckUpdates: Boolean,
+    parallaxEnabled: Boolean,
     hasUnappliedChanges: Boolean,
     savedPairCount: Int,
     libraryStorageBytes: Long,
     snackbarHostState: SnackbarHostState,
     onNavigateBack: () -> Unit,
     onOpenWallpaperScreens: () -> Unit,
+    onParallaxChanged: (Boolean) -> Unit,
     onResetDraftToLive: () -> Unit,
     onOpenLibrary: () -> Unit,
     onClearLibrary: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onAutoCheckUpdatesChanged: (Boolean) -> Unit,
+    onOpenLicenses: () -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -130,6 +133,15 @@ fun SettingsScreen(
                     subtitle = stringResource(R.string.settings_home_lock_screen_summary),
                     onClick = onOpenWallpaperScreens,
                     testTag = "settings_home_lock_row",
+                )
+
+                SettingsSwitchRow(
+                    title = stringResource(R.string.settings_parallax),
+                    subtitle = stringResource(R.string.settings_parallax_summary),
+                    checked = parallaxEnabled,
+                    onCheckedChange = onParallaxChanged,
+                    rowTestTag = "settings_parallax_row",
+                    switchTestTag = "settings_parallax_switch",
                 )
 
                 SettingsRow(
@@ -228,64 +240,36 @@ fun SettingsScreen(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(
-                            role = Role.Switch,
-                            onClick = { onAutoCheckUpdatesChanged(!autoCheckUpdates) },
-                        )
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .testTag("settings_auto_updates_row"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_auto_check_updates),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_auto_check_updates_summary),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    Switch(
-                        checked = autoCheckUpdates,
-                        onCheckedChange = onAutoCheckUpdatesChanged,
-                        modifier = Modifier.testTag("settings_auto_updates_switch"),
-                    )
-                }
+                SettingsSwitchRow(
+                    title = stringResource(R.string.settings_auto_check_updates),
+                    subtitle = stringResource(R.string.settings_auto_check_updates_summary),
+                    checked = autoCheckUpdates,
+                    onCheckedChange = onAutoCheckUpdatesChanged,
+                    rowTestTag = "settings_auto_updates_row",
+                    switchTestTag = "settings_auto_updates_switch",
+                )
 
                 // About section
                 SettingsSectionHeader(text = stringResource(R.string.settings_section_about))
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_app_version),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = BuildConfig.VERSION_NAME,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("app_version_value"),
-                    )
-                }
+                SettingsStaticRow(
+                    title = stringResource(R.string.settings_app_version),
+                    subtitle = BuildConfig.VERSION_NAME,
+                    valueTestTag = "app_version_value",
+                )
+
+                SettingsStaticRow(
+                    title = stringResource(R.string.settings_build_date),
+                    subtitle = BuildConfig.BUILD_DATE,
+                    valueTestTag = "app_build_date_value",
+                )
+
+                SettingsRow(
+                    title = stringResource(R.string.settings_open_source_licenses),
+                    subtitle = null,
+                    onClick = onOpenLicenses,
+                    testTag = "settings_licenses_row",
+                )
 
                 SettingsRow(
                     title = stringResource(R.string.settings_repository),
@@ -295,6 +279,79 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    rowTestTag: String,
+    switchTestTag: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                role = Role.Switch,
+                onClick = { onCheckedChange(!checked) },
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag(rowTestTag),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(switchTestTag),
+        )
+    }
+}
+
+@Composable
+private fun SettingsStaticRow(
+    title: String,
+    subtitle: String,
+    valueTestTag: String,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag(valueTestTag),
+        )
     }
 }
 
@@ -349,17 +406,20 @@ private fun SettingsScreenPreview() {
                 ReleaseInfo(versionName = "0.2.0", apkDownloadUrl = "https://example.com/Dayfall.apk")
             ),
             autoCheckUpdates = true,
+            parallaxEnabled = false,
             hasUnappliedChanges = true,
             savedPairCount = 4,
             libraryStorageBytes = 1_450_000L,
             snackbarHostState = SnackbarHostState(),
             onNavigateBack = {},
             onOpenWallpaperScreens = {},
+            onParallaxChanged = {},
             onResetDraftToLive = {},
             onOpenLibrary = {},
             onClearLibrary = {},
             onCheckForUpdates = {},
             onAutoCheckUpdatesChanged = {},
+            onOpenLicenses = {},
             onOpenUrl = {},
         )
     }

@@ -1,6 +1,7 @@
 package com.samfoundsus.dayfall.service
 
 import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -20,7 +21,7 @@ import androidx.core.content.ContextCompat
 import com.samfoundsus.dayfall.data.AccentColors
 import com.samfoundsus.dayfall.data.WallpaperRepository
 import java.util.concurrent.CopyOnWriteArraySet
-import kotlin.math.max
+import kotlin.math.abs
 
 /**
  * Core live wallpaper service for Dayfall, running in its own `:wallpaper` process.
@@ -84,6 +85,12 @@ class DayfallWallpaperService : WallpaperService() {
         private var engineVisible: Boolean = false
         private var receiverRegistered: Boolean = false
 
+        // Parallax state: updated solely from launcher onOffsetsChanged callbacks, no animation loop.
+        private var liveParallaxEnabled: Boolean = false
+        private var currentXOffset: Float = 0.5f
+        private var currentXOffsetStep: Float = 0f
+        private var lastDrawnDx: Float = Float.NaN
+
         private val reloadReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action == WallpaperRepository.ACTION_WALLPAPER_UPDATED) {
@@ -138,6 +145,40 @@ class DayfallWallpaperService : WallpaperService() {
                 fileStamp = fileStamp,
                 forceReloadBitmap = activeBitmap == null || activeBitmap?.isRecycled == true,
             )
+        }
+
+        override fun onOffsetsChanged(
+            xOffset: Float,
+            yOffset: Float,
+            xOffsetStep: Float,
+            yOffsetStep: Float,
+            xPixelOffset: Int,
+            yPixelOffset: Int,
+        ) {
+            super.onOffsetsChanged(xOffset, yOffset, xOffsetStep, yOffsetStep, xPixelOffset, yPixelOffset)
+            currentXOffset = xOffset
+            currentXOffsetStep = xOffsetStep
+
+            if (!engineVisible) return
+            val bitmap = activeBitmap ?: return
+            if (bitmap.isRecycled || surfaceWidth <= 0 || surfaceHeight <= 0) return
+
+            val parallaxActive = ParallaxMath.shouldApplyParallax(
+                parallaxEnabled = liveParallaxEnabled,
+                isLockPreview = isLockScreenOnlyPreview(),
+                xOffsetStep = currentXOffsetStep,
+            )
+            val transform = ParallaxMath.computeDrawTransform(
+                bitmapWidth = bitmap.width,
+                bitmapHeight = bitmap.height,
+                canvasWidth = surfaceWidth,
+                canvasHeight = surfaceHeight,
+                parallaxActive = parallaxActive,
+                xOffset = currentXOffset,
+            )
+            if (lastDrawnDx.isNaN() || abs(transform.dx - lastDrawnDx) >= ParallaxMath.MIN_REDRAW_DELTA_PX) {
+                drawCurrentFrame(surfaceHolder)
+            }
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
@@ -306,9 +347,14 @@ class DayfallWallpaperService : WallpaperService() {
             // Release previous bitmap BEFORE decoding the next one so two bitmaps never coexist.
             releaseBitmapOnly()
 
+            liveParallaxEnabled = repository.isParallaxEnabled()
             val (screenW, screenH) = repository.getScreenSize()
-            val targetWidth = if (surfaceWidth > 0) surfaceWidth else screenW
+            val baseWidth = if (surfaceWidth > 0) surfaceWidth else screenW
             val targetHeight = if (surfaceHeight > 0) surfaceHeight else screenH
+            val targetWidth = ParallaxMath.targetWidthForParallax(
+                baseWidth = baseWidth,
+                parallaxEnabled = liveParallaxEnabled && !isLockScreenOnlyPreview(),
+            )
 
             activeBitmap = repository.getImage(
                 isDark = isDark,
@@ -319,11 +365,21 @@ class DayfallWallpaperService : WallpaperService() {
             loadedFileStamp = fileStamp
         }
 
+        private fun isLockScreenOnlyPreview(): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val flags = wallpaperFlags
+                return (flags and WallpaperManager.FLAG_LOCK) != 0 &&
+                    (flags and WallpaperManager.FLAG_SYSTEM) == 0
+            }
+            return false
+        }
+
         private fun releaseBitmapOnly() {
             val bitmap = activeBitmap
             activeBitmap = null
             activeModeIsDark = null
             loadedFileStamp = -1L
+            lastDrawnDx = Float.NaN
             if (bitmap != null && !bitmap.isRecycled) {
                 bitmap.recycle()
             }
@@ -368,17 +424,28 @@ class DayfallWallpaperService : WallpaperService() {
                 if (canvas != null) {
                     val bitmap = activeBitmap
                     if (bitmap != null && !bitmap.isRecycled) {
-                        computeCenterCropMatrix(
+                        val parallaxActive = ParallaxMath.shouldApplyParallax(
+                            parallaxEnabled = liveParallaxEnabled,
+                            isLockPreview = isLockScreenOnlyPreview(),
+                            xOffsetStep = currentXOffsetStep,
+                        )
+                        val transform = ParallaxMath.computeDrawTransform(
                             bitmapWidth = bitmap.width,
                             bitmapHeight = bitmap.height,
                             canvasWidth = canvas.width,
                             canvasHeight = canvas.height,
-                            outMatrix = centerCropMatrix,
+                            parallaxActive = parallaxActive,
+                            xOffset = currentXOffset,
                         )
+                        centerCropMatrix.reset()
+                        centerCropMatrix.setScale(transform.scale, transform.scale)
+                        centerCropMatrix.postTranslate(transform.dx, transform.dy)
                         canvas.drawBitmap(bitmap, centerCropMatrix, drawPaint)
+                        lastDrawnDx = transform.dx
                     } else {
                         val fallbackColor = if (activeModeIsDark == true) Color.BLACK else Color.WHITE
                         canvas.drawColor(fallbackColor)
+                        lastDrawnDx = Float.NaN
                     }
                 }
             } finally {
@@ -402,26 +469,5 @@ class DayfallWallpaperService : WallpaperService() {
         }
 
         private fun modeName(isDark: Boolean): String = if (isDark) "dark" else "light"
-
-        internal fun computeCenterCropMatrix(
-            bitmapWidth: Int,
-            bitmapHeight: Int,
-            canvasWidth: Int,
-            canvasHeight: Int,
-            outMatrix: Matrix,
-        ) {
-            outMatrix.reset()
-            if (bitmapWidth <= 0 || bitmapHeight <= 0 || canvasWidth <= 0 || canvasHeight <= 0) {
-                return
-            }
-            val scale = max(
-                canvasWidth.toFloat() / bitmapWidth.toFloat(),
-                canvasHeight.toFloat() / bitmapHeight.toFloat(),
-            )
-            val dx = (canvasWidth - bitmapWidth * scale) * 0.5f
-            val dy = (canvasHeight - bitmapHeight * scale) * 0.5f
-            outMatrix.setScale(scale, scale)
-            outMatrix.postTranslate(dx, dy)
-        }
     }
 }

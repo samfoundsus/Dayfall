@@ -69,6 +69,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -282,6 +283,21 @@ fun HomeScreen(
                         testTag = "dark_wallpaper_preview",
                         menuTestTag = "dark_wallpaper_menu_button",
                         modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (
+                    lightSlot.origin == SlotOrigin.PLACEHOLDER &&
+                    darkSlot.origin == SlotOrigin.PLACEHOLDER
+                ) {
+                    Text(
+                        text = stringResource(R.string.home_placeholder_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_placeholder_hint"),
                     )
                 }
 

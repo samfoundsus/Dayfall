@@ -7,6 +7,8 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
@@ -19,10 +21,12 @@ import com.samfoundsus.dayfall.data.ImageLoadFailureReason
 import com.samfoundsus.dayfall.data.ImageLoadResult
 import com.samfoundsus.dayfall.data.LibraryRepository
 import com.samfoundsus.dayfall.data.SavedPair
+import com.samfoundsus.dayfall.data.ShareImportHelper
 import com.samfoundsus.dayfall.data.SlotDraft
 import com.samfoundsus.dayfall.data.SlotOrigin
 import com.samfoundsus.dayfall.data.WallpaperMode
 import com.samfoundsus.dayfall.imagegen.NormalizedCropRect
+import com.samfoundsus.dayfall.imagegen.OklabRemapper
 import com.samfoundsus.dayfall.imagegen.SlotRenderParams
 import com.samfoundsus.dayfall.imagegen.WallpaperPipeline
 import com.samfoundsus.dayfall.service.DayfallWallpaperService
@@ -46,6 +50,7 @@ import kotlin.math.roundToInt
 
 enum class EditorTool {
     BLUR,
+    DIM,
     ACCENT,
     POSITION,
     REPLACE,
@@ -57,6 +62,9 @@ sealed interface CropTarget {
     data class DirectReplace(override val isDark: Boolean) : CropTarget
     data class EditorPosition(override val isDark: Boolean) : CropTarget
     data class EditorReplace(override val isDark: Boolean) : CropTarget
+    data object ShareSingleSource : CropTarget {
+        override val isDark: Boolean = false
+    }
 }
 
 data class CropSession(
@@ -103,6 +111,7 @@ data class HomeUiState(
     val isApplying: Boolean = false,
     val editorSession: EditorSession? = null,
     val cropSession: CropSession? = null,
+    val shareImportSession: ShareImportSession? = null,
     val updateState: UpdateUiState = UpdateUiState.Idle,
     val autoCheckUpdates: Boolean = true,
 ) {
@@ -111,13 +120,11 @@ data class HomeUiState(
 }
 
 /**
- * State holder for Home, SlotEditor, Crop, and Settings screens.
+ * State holder for Home, SlotEditor, Crop, Share Import, and Settings screens.
  *
  * All editing operations mutate only the persisted DRAFT state and render lightweight (~360 px)
  * previews on [Dispatchers.Default]. Live wallpaper files and `:wallpaper` broadcasts are
  * touched exclusively when the user taps Apply or Set wallpaper.
- *
- * TODO(Phase 6): Expose saved wallpaper pairs library.
  */
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -311,6 +318,256 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun onParallaxChanged(enabled: Boolean) {
+        val currentDraft = _uiState.value.draft
+        if (currentDraft.parallaxEnabled == enabled) return
+
+        val updated = currentDraft.copy(
+            parallaxEnabled = enabled,
+            draftRevision = currentDraft.draftRevision + 1L,
+            isPairEdited = currentDraft.sourcePairId != null,
+        )
+        _uiState.update { it.copy(draft = updated) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                draftRepo.persistDraft(updated)
+            }
+        }
+    }
+
+    // endregion
+
+    // region Share from Gallery (draft-only import)
+
+    fun onSharedUrisReceived(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val cappedUris = if (uris.size > 2) {
+            _snackbarMessages.tryEmit(R.string.snackbar_share_more_than_two)
+            uris.take(2)
+        } else {
+            uris
+        }
+
+        val previousSession = _uiState.value.shareImportSession
+        _uiState.update { it.copy(shareImportSession = ShareImportSession.Loading) }
+        releaseShareImportBitmaps(previousSession)
+
+        viewModelScope.launch {
+            try {
+                val decoded = withContext(Dispatchers.IO) {
+                    cappedUris.map { uri ->
+                        val name = queryDisplayName(uri)
+                        when (val result = draftRepo.decodeUriForCrop(uri)) {
+                            is ImageLoadResult.Success -> {
+                                val bmp = result.bitmap
+                                try {
+                                    val thumb = scaleBitmapToMaxDim(bmp, DraftRepository.PREVIEW_WIDTH_PX)
+                                    val meanL = OklabRemapper.meanOklabLightness(thumb)
+                                    Triple(ShareImportItem(uri = uri, displayName = name, thumbnail = thumb), meanL, null)
+                                } finally {
+                                    if (!bmp.isRecycled) bmp.recycle()
+                                }
+                            }
+                            is ImageLoadResult.Failure -> Triple(null, 0.5f, result.reason)
+                        }
+                    }
+                }
+
+                val firstFailure = decoded.firstOrNull { it.first == null }?.third
+                if (firstFailure != null) {
+                    decoded.forEach { it.first?.thumbnail?.let(::scheduleBitmapRecycle) }
+                    _uiState.update { it.copy(shareImportSession = null) }
+                    _snackbarMessages.tryEmit(mapFailureToMessageRes(firstFailure))
+                    return@launch
+                }
+
+                val validItems = decoded.mapNotNull { entry ->
+                    entry.first?.let { it to entry.second }
+                }
+                when (validItems.size) {
+                    1 -> {
+                        _uiState.update {
+                            it.copy(shareImportSession = ShareImportSession.SingleImage(validItems[0].first))
+                        }
+                    }
+                    2 -> {
+                        val (item0, meanL0) = validItems[0]
+                        val (item1, meanL1) = validItems[1]
+                        val (lightIdx, darkIdx) = ShareImportHelper.assignTwoImageRoles(
+                            firstName = item0.displayName,
+                            secondName = item1.displayName,
+                            firstMeanLightness = meanL0,
+                            secondMeanLightness = meanL1,
+                        )
+                        val lightItem = if (lightIdx == 0) item0 else item1
+                        val darkItem = if (darkIdx == 0) item0 else item1
+                        _uiState.update {
+                            it.copy(
+                                shareImportSession = ShareImportSession.TwoImages(
+                                    lightItem = lightItem,
+                                    darkItem = darkItem,
+                                )
+                            )
+                        }
+                    }
+                    else -> {
+                        _uiState.update { it.copy(shareImportSession = null) }
+                        _snackbarMessages.tryEmit(R.string.error_import_failed)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(LOG_TAG, "Failed preparing shared images for import", e)
+                _uiState.update { it.copy(shareImportSession = null) }
+                _snackbarMessages.tryEmit(R.string.error_import_failed)
+            } catch (oom: OutOfMemoryError) {
+                Log.e(LOG_TAG, "OOM preparing shared images for import", oom)
+                _uiState.update { it.copy(shareImportSession = null) }
+                _snackbarMessages.tryEmit(R.string.error_image_too_large)
+            }
+        }
+    }
+
+    fun onSwapShareImportImages() {
+        _uiState.update { state ->
+            val current = state.shareImportSession as? ShareImportSession.TwoImages ?: return@update state
+            if (current.isImporting) return@update state
+            state.copy(
+                shareImportSession = current.copy(
+                    lightItem = current.darkItem,
+                    darkItem = current.lightItem,
+                )
+            )
+        }
+    }
+
+    fun onDismissShareImport() {
+        val current = _uiState.value.shareImportSession ?: return
+        _uiState.update { it.copy(shareImportSession = null) }
+        releaseShareImportBitmaps(current)
+    }
+
+    fun onConfirmShareImport() {
+        when (val session = _uiState.value.shareImportSession) {
+            is ShareImportSession.SingleImage -> {
+                if (session.isImporting) return
+                _uiState.update { it.copy(shareImportSession = session.copy(isImporting = true)) }
+                viewModelScope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            draftRepo.decodeUriForCrop(session.item.uri)
+                        }
+                        when (result) {
+                            is ImageLoadResult.Success -> {
+                                _uiState.update { it.copy(shareImportSession = null) }
+                                releaseShareImportBitmaps(session)
+                                openCropSession(
+                                    CropSession(
+                                        target = CropTarget.ShareSingleSource,
+                                        titleRes = R.string.crop_title_source,
+                                        bitmap = result.bitmap,
+                                        initialCrop = NormalizedCropRect(),
+                                        ownsBitmap = true,
+                                    )
+                                )
+                            }
+                            is ImageLoadResult.Failure -> {
+                                _uiState.update { it.copy(shareImportSession = null) }
+                                releaseShareImportBitmaps(session)
+                                _snackbarMessages.tryEmit(mapFailureToMessageRes(result.reason))
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e(LOG_TAG, "Failed importing single shared image", e)
+                        _uiState.update { it.copy(shareImportSession = null) }
+                        releaseShareImportBitmaps(session)
+                        _snackbarMessages.tryEmit(R.string.error_import_failed)
+                    } catch (oom: OutOfMemoryError) {
+                        Log.e(LOG_TAG, "OOM importing single shared image", oom)
+                        _uiState.update { it.copy(shareImportSession = null) }
+                        releaseShareImportBitmaps(session)
+                        _snackbarMessages.tryEmit(R.string.error_image_too_large)
+                    }
+                }
+            }
+
+            is ShareImportSession.TwoImages -> {
+                if (session.isImporting) return
+                _uiState.update { it.copy(shareImportSession = session.copy(isImporting = true)) }
+                val currentDraft = _uiState.value.draft
+                viewModelScope.launch {
+                    try {
+                        val failureRes: Int? = withContext(Dispatchers.IO) {
+                            when (val lightResult = draftRepo.decodeUriForCrop(session.lightItem.uri)) {
+                                is ImageLoadResult.Failure -> return@withContext mapFailureToMessageRes(lightResult.reason)
+                                is ImageLoadResult.Success -> {
+                                    val saved = try {
+                                        draftRepo.saveDraftSlotSource(isDark = false, bitmap = lightResult.bitmap)
+                                    } finally {
+                                        if (!lightResult.bitmap.isRecycled) lightResult.bitmap.recycle()
+                                    }
+                                    if (!saved) return@withContext R.string.error_import_failed
+                                }
+                            }
+                            when (val darkResult = draftRepo.decodeUriForCrop(session.darkItem.uri)) {
+                                is ImageLoadResult.Failure -> return@withContext mapFailureToMessageRes(darkResult.reason)
+                                is ImageLoadResult.Success -> {
+                                    val saved = try {
+                                        draftRepo.saveDraftSlotSource(isDark = true, bitmap = darkResult.bitmap)
+                                    } finally {
+                                        if (!darkResult.bitmap.isRecycled) darkResult.bitmap.recycle()
+                                    }
+                                    if (!saved) return@withContext R.string.error_import_failed
+                                }
+                            }
+                            null
+                        }
+
+                        if (failureRes != null) {
+                            _uiState.update { it.copy(shareImportSession = null) }
+                            releaseShareImportBitmaps(session)
+                            _snackbarMessages.tryEmit(failureRes)
+                            return@launch
+                        }
+
+                        val updatedDraft = currentDraft.copy(
+                            mode = WallpaperMode.TWO_IMAGES,
+                            lightSlot = SlotDraft(origin = SlotOrigin.CUSTOM),
+                            darkSlot = SlotDraft(origin = SlotOrigin.CUSTOM),
+                            draftRevision = currentDraft.draftRevision + 1L,
+                            isPairEdited = currentDraft.sourcePairId != null,
+                        )
+                        val hasAuto = withContext(Dispatchers.IO) {
+                            draftRepo.persistDraft(updatedDraft)
+                            draftRepo.hasDraftAutoSource()
+                        }
+                        _uiState.update { state ->
+                            state.copy(
+                                draft = updatedDraft,
+                                hasDraftAutoSource = hasAuto,
+                                shareImportSession = null,
+                            )
+                        }
+                        releaseShareImportBitmaps(session)
+                        rerenderBothHomePreviews(updatedDraft)
+                        _snackbarMessages.tryEmit(R.string.snackbar_imported_apply)
+                    } catch (e: Exception) {
+                        Log.e(LOG_TAG, "Failed importing two shared images", e)
+                        _uiState.update { it.copy(shareImportSession = null) }
+                        releaseShareImportBitmaps(session)
+                        _snackbarMessages.tryEmit(R.string.error_import_failed)
+                    } catch (oom: OutOfMemoryError) {
+                        Log.e(LOG_TAG, "OOM importing two shared images", oom)
+                        _uiState.update { it.copy(shareImportSession = null) }
+                        releaseShareImportBitmaps(session)
+                        _snackbarMessages.tryEmit(R.string.error_image_too_large)
+                    }
+                }
+            }
+
+            else -> Unit
+        }
+    }
+
     // endregion
 
     // region Apply / Set wallpaper & Discard / Undo
@@ -322,8 +579,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
         _uiState.update { it.copy(isApplying = true) }
         viewModelScope.launch {
-            val applied = withContext(Dispatchers.Default) {
-                draftRepo.applyDraftToLive(draftSnapshot)
+            val applied = try {
+                withContext(Dispatchers.Default) {
+                    draftRepo.applyDraftToLive(draftSnapshot)
+                }
+            } catch (e: Exception) {
+                Log.e(LOG_TAG, "Unexpected failure during Apply", e)
+                null
+            } catch (oom: OutOfMemoryError) {
+                Log.e(LOG_TAG, "OOM during Apply", oom)
+                null
             }
             if (applied != null) {
                 _uiState.update { state ->
@@ -418,8 +683,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(draft = newDraft, hasDraftAutoSource = hasAuto) }
             rerenderBothHomePreviews(newDraft)
 
-            val applied = withContext(Dispatchers.Default) {
-                draftRepo.applyDraftToLive(newDraft)
+            val applied = try {
+                withContext(Dispatchers.Default) {
+                    draftRepo.applyDraftToLive(newDraft)
+                }
+            } catch (e: Exception) {
+                Log.e(LOG_TAG, "Unexpected failure applying pair ${pair.id}", e)
+                null
+            } catch (oom: OutOfMemoryError) {
+                Log.e(LOG_TAG, "OOM applying pair ${pair.id}", oom)
+                null
             }
             if (applied != null) {
                 _uiState.update { it.copy(draft = applied, isApplying = false) }
@@ -449,8 +722,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
         _uiState.update { it.copy(isApplying = true) }
         viewModelScope.launch {
-            val applied = withContext(Dispatchers.Default) {
-                draftRepo.applyDraftToLive(draftSnapshot)
+            val applied = try {
+                withContext(Dispatchers.Default) {
+                    draftRepo.applyDraftToLive(draftSnapshot)
+                }
+            } catch (e: Exception) {
+                Log.e(LOG_TAG, "Unexpected failure applying before wallpaper picker", e)
+                null
+            } catch (oom: OutOfMemoryError) {
+                Log.e(LOG_TAG, "OOM applying before wallpaper picker", oom)
+                null
             }
             if (applied != null) {
                 _uiState.update { state ->
@@ -567,6 +848,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(editorSession = current.copy(selectedTool = nextTool))
                 }
             }
+            EditorTool.DIM -> {
+                _uiState.update { state ->
+                    val current = state.editorSession ?: return@update state
+                    val nextTool = if (current.selectedTool == EditorTool.DIM) null else EditorTool.DIM
+                    state.copy(editorSession = current.copy(selectedTool = nextTool))
+                }
+            }
             EditorTool.ACCENT -> {
                 _uiState.update { state ->
                     val current = state.editorSession ?: return@update state
@@ -602,6 +890,20 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         if (session.workingSlot.blur == clamped) return
 
         val updatedSlot = session.workingSlot.copy(blur = clamped)
+        _uiState.update { state ->
+            val current = state.editorSession ?: return@update state
+            state.copy(editorSession = current.copy(workingSlot = updatedSlot))
+        }
+
+        scheduleEditorPreviewRender(debounceMs = PREVIEW_DEBOUNCE_MS)
+    }
+
+    fun onEditorDimChanged(dim: Int) {
+        val clamped = dim.coerceIn(0, WallpaperPipeline.MAX_DIM_PERCENT)
+        val session = _uiState.value.editorSession ?: return
+        if (session.workingSlot.dim == clamped) return
+
+        val updatedSlot = session.workingSlot.copy(dim = clamped)
         _uiState.update { state ->
             val current = state.editorSession ?: return@update state
             state.copy(editorSession = current.copy(workingSlot = updatedSlot))
@@ -671,12 +973,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             origin = SlotOrigin.SOURCE,
                             crop = session.workingSlot.crop,
                             blur = session.workingSlot.blur,
+                            dim = session.workingSlot.dim,
                             accentArgb = session.workingSlot.accentArgb,
                         )
                         val autoSlot = SlotDraft(
                             origin = SlotOrigin.AUTO,
                             crop = session.workingSlot.crop,
                             blur = 0,
+                            dim = 0,
                             accentArgb = null,
                         )
                         currentDraft.copy(
@@ -827,6 +1131,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             remapFlip = (draft.autoStyle == AutoStyle.FLIP),
             remapStrength = draft.autoStrength.toFloat(),
             blur = slot.blur.toFloat(),
+            dim = slot.dim.coerceIn(0, WallpaperPipeline.MAX_DIM_PERCENT),
         )
     }
 
@@ -990,6 +1295,68 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+            is CropTarget.ShareSingleSource -> {
+                _uiState.update { it.copy(cropSession = cropSession.copy(isSaving = true)) }
+                val draft = _uiState.value.draft
+
+                viewModelScope.launch {
+                    val updatedDraft: DraftState? = try {
+                        withContext(Dispatchers.IO) {
+                            val (saved, sourceIsDark) = draftRepo.saveDraftAutoSource(
+                                bitmap = cropSession.bitmap,
+                                initialCrop = normalizedCrop,
+                            )
+                            if (!saved) return@withContext null
+                            val sourceSlot = SlotDraft(
+                                origin = SlotOrigin.SOURCE,
+                                crop = normalizedCrop,
+                                blur = 0,
+                                dim = 0,
+                            )
+                            val autoSlot = SlotDraft(
+                                origin = SlotOrigin.AUTO,
+                                crop = normalizedCrop,
+                                blur = 0,
+                                dim = 0,
+                            )
+                            draft.copy(
+                                mode = WallpaperMode.ONE_IMAGE,
+                                lightSlot = if (sourceIsDark) autoSlot else sourceSlot,
+                                darkSlot = if (sourceIsDark) sourceSlot else autoSlot,
+                                autoSourceIsDark = sourceIsDark,
+                                draftRevision = draft.draftRevision + 1L,
+                                isPairEdited = draft.sourcePairId != null,
+                            )
+                        }
+                    } catch (e: Exception) {
+                        Log.e(LOG_TAG, "Failed saving cropped shared source", e)
+                        null
+                    }
+
+                    if (updatedDraft != null) {
+                        val hasAuto = withContext(Dispatchers.IO) {
+                            draftRepo.persistDraft(updatedDraft)
+                            draftRepo.hasDraftAutoSource()
+                        }
+                        _uiState.update { current ->
+                            current.copy(
+                                draft = updatedDraft,
+                                hasDraftAutoSource = hasAuto,
+                                cropSession = null,
+                            )
+                        }
+                        rerenderBothHomePreviews(updatedDraft)
+                        _snackbarMessages.tryEmit(R.string.snackbar_imported_apply)
+                    } else {
+                        _uiState.update { it.copy(cropSession = null) }
+                        _snackbarMessages.tryEmit(R.string.error_import_failed)
+                    }
+
+                    if (cropSession.ownsBitmap) {
+                        scheduleBitmapRecycle(cropSession.bitmap)
+                    }
+                }
+            }
         }
     }
 
@@ -1003,7 +1370,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     // endregion
 
-    // region Updates & lifecycle
+    // region Updates & lifecycle / memory management
 
     fun checkForUpdatesManually() {
         if (_uiState.value.updateState is UpdateUiState.Checking) return
@@ -1023,17 +1390,63 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Releases UI draft preview bitmaps when the app moves to background or under memory trim.
+     * Previews are recreated automatically on [reloadUiBitmapsOnResume].
+     */
+    fun releaseUiBitmapsForBackground() {
+        autoPreviewJob?.cancel()
+        val state = _uiState.value
+        val oldLight = state.lightPreview
+        val oldDark = state.darkPreview
+        if (oldLight == null && oldDark == null) return
+
+        val editorRendered = state.editorSession?.renderedPreview
+        _uiState.update { current ->
+            current.copy(lightPreview = null, darkPreview = null)
+        }
+        if (oldLight != null && oldLight != editorRendered) {
+            scheduleBitmapRecycle(oldLight)
+        }
+        if (oldDark != null && oldDark != editorRendered && oldDark != oldLight) {
+            scheduleBitmapRecycle(oldDark)
+        }
+    }
+
+    fun reloadUiBitmapsOnResume() {
+        val state = _uiState.value
+        val needsLight = state.lightPreview == null || state.lightPreview.isRecycled
+        val needsDark = state.darkPreview == null || state.darkPreview.isRecycled
+        if (needsLight || needsDark) {
+            rerenderBothHomePreviews(state.draft)
+        }
+    }
+
     override fun onCleared() {
         autoPreviewJob?.cancel()
         editorBlurJob?.cancel()
-        val crop = _uiState.value.cropSession
+        val state = _uiState.value
+        val crop = state.cropSession
         if (crop != null && crop.ownsBitmap && !crop.bitmap.isRecycled) {
             crop.bitmap.recycle()
         }
-        val editor = _uiState.value.editorSession
+        val editor = state.editorSession
         if (editor != null) {
             editor.sourcePreview?.takeIf { !it.isRecycled }?.recycle()
             editor.pendingReplacementBitmap?.takeIf { !it.isRecycled }?.recycle()
+            editor.renderedPreview?.takeIf {
+                !it.isRecycled && it != state.lightPreview && it != state.darkPreview
+            }?.recycle()
+        }
+        state.lightPreview?.takeIf { !it.isRecycled }?.recycle()
+        state.darkPreview?.takeIf { !it.isRecycled }?.recycle()
+        when (val share = state.shareImportSession) {
+            is ShareImportSession.SingleImage -> share.item.thumbnail.takeIf { !it.isRecycled }?.recycle()
+            is ShareImportSession.TwoImages -> {
+                share.lightItem.thumbnail.takeIf { !it.isRecycled }?.recycle()
+                share.darkItem.thumbnail.takeIf { !it.isRecycled }?.recycle()
+            }
+            else -> Unit
         }
         super.onCleared()
     }
@@ -1179,6 +1592,38 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private fun queryDisplayName(uri: Uri): String? {
+        return try {
+            getApplication<Application>().contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            } ?: uri.lastPathSegment
+        } catch (_: Exception) {
+            uri.lastPathSegment
+        }
+    }
+
+    private fun releaseShareImportBitmaps(session: ShareImportSession?) {
+        when (session) {
+            is ShareImportSession.SingleImage -> scheduleBitmapRecycle(session.item.thumbnail)
+            is ShareImportSession.TwoImages -> {
+                scheduleBitmapRecycle(session.lightItem.thumbnail)
+                scheduleBitmapRecycle(session.darkItem.thumbnail)
+            }
+            else -> Unit
+        }
+    }
+
     private fun readWallpaperActiveStatus(app: Application): Pair<Boolean, Boolean?> {
         return try {
             val wm = WallpaperManager.getInstance(app)
@@ -1196,6 +1641,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        private const val LOG_TAG = "Dayfall"
         private const val RECYCLE_DELAY_MS = 100L
         private const val PREVIEW_DEBOUNCE_MS = 50L
     }
