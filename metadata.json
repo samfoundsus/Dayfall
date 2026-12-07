@@ -1,0 +1,6 @@
+{
+  "name": "Dayfall",
+  "description": "A minimal, battery-friendly Android live wallpaper that automatically switches between light and dark wallpapers with the system theme.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
