@@ -255,6 +255,8 @@ class DraftRepository(
         val ok = liveStore.applyLivePair(
             renderLight = { renderFullResSlotCommit(draft, isDark = false, screenW, screenH) },
             renderDark = { renderFullResSlotCommit(draft, isDark = true, screenW, screenH) },
+            lightAccentArgb = draft.lightSlot.accentArgb,
+            darkAccentArgb = draft.darkSlot.accentArgb,
             sendReloadBroadcast = true,
         )
         if (!ok) return null
@@ -308,7 +310,7 @@ class DraftRepository(
     ): LiveSlotCommit? {
         val slot = draft.slotFor(isDark)
         val params = buildSlotRenderParams(draft, isDark)
-        if (slot.isUneditedPlaceholder && !params.applyOklabRemap) {
+        if (slot.isUneditedPlaceholderImage && !params.applyOklabRemap) {
             return LiveSlotCommit.UsePlaceholder
         }
 

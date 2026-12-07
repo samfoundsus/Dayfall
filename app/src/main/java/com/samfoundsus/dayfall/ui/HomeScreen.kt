@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -92,6 +93,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onApplyClick: () -> Unit,
     onSetWallpaperClick: () -> Unit,
+    onChangeScreensClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -150,10 +152,12 @@ fun HomeScreen(
         bottomBar = {
             HomeBottomAction(
                 isDayfallActive = uiState.isDayfallActive,
+                showLockScreenPrompt = uiState.showLockScreenPrompt,
                 hasUnappliedChanges = draft.hasUnappliedChanges,
                 isApplying = uiState.isApplying,
                 onApplyClick = onApplyClick,
                 onSetWallpaperClick = onSetWallpaperClick,
+                onChangeScreensClick = onChangeScreensClick,
             )
         },
     ) { innerPadding ->
@@ -210,6 +214,7 @@ fun HomeScreen(
                         bitmap = uiState.lightPreview,
                         label = stringResource(R.string.label_light_mode),
                         subLabel = lightSubLabel,
+                        accentArgb = lightSlot.accentArgb,
                         contentDescription = stringResource(R.string.cd_light_wallpaper_preview),
                         isCurrentSystemTheme = !uiState.isSystemDarkMode,
                         canRegenerateAuto = canRegenerateLight,
@@ -227,6 +232,7 @@ fun HomeScreen(
                         bitmap = uiState.darkPreview,
                         label = stringResource(R.string.label_dark_mode),
                         subLabel = darkSubLabel,
+                        accentArgb = darkSlot.accentArgb,
                         contentDescription = stringResource(R.string.cd_dark_wallpaper_preview),
                         isCurrentSystemTheme = uiState.isSystemDarkMode,
                         canRegenerateAuto = canRegenerateDark,
@@ -395,6 +401,7 @@ private fun WallpaperSlot(
     bitmap: Bitmap?,
     label: String,
     subLabel: String?,
+    accentArgb: Int?,
     contentDescription: String,
     isCurrentSystemTheme: Boolean,
     canRegenerateAuto: Boolean,
@@ -458,11 +465,30 @@ private fun WallpaperSlot(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (accentArgb != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color(accentArgb))
+                                .border(
+                                    width = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    shape = CircleShape,
+                                )
+                                .testTag("${testTag}_accent_dot"),
+                        )
+                    }
+                }
                 if (subLabel != null) {
                     Text(
                         text = subLabel,
@@ -589,19 +615,47 @@ private fun WallpaperSlot(
 @Composable
 private fun HomeBottomAction(
     isDayfallActive: Boolean,
+    showLockScreenPrompt: Boolean,
     hasUnappliedChanges: Boolean,
     isApplying: Boolean,
     onApplyClick: () -> Unit,
     onSetWallpaperClick: () -> Unit,
+    onChangeScreensClick: () -> Unit,
 ) {
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (showLockScreenPrompt) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 568.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.lock_screen_not_using_dayfall),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(
+                    onClick = onChangeScreensClick,
+                    modifier = Modifier.testTag("use_on_lock_screen_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_use_on_lock_screen),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+
         val buttonModifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 568.dp)
@@ -671,6 +725,20 @@ private fun HomeBottomAction(
                 }
             }
         }
+
+        if (isDayfallActive) {
+            TextButton(
+                onClick = onChangeScreensClick,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("change_screens_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_change_screens),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
     }
 }
 
@@ -682,7 +750,7 @@ private fun HomeScreenDraftPreview() {
             uiState = HomeUiState(
                 draft = DraftState(
                     mode = WallpaperMode.ONE_IMAGE,
-                    lightSlot = SlotDraft(origin = SlotOrigin.SOURCE),
+                    lightSlot = SlotDraft(origin = SlotOrigin.SOURCE, accentArgb = 0xFF3B82F6.toInt()),
                     darkSlot = SlotDraft(origin = SlotOrigin.AUTO),
                     autoSourceIsDark = false,
                     autoStyle = AutoStyle.SOFT,
@@ -706,6 +774,7 @@ private fun HomeScreenDraftPreview() {
             onOpenSettings = {},
             onApplyClick = {},
             onSetWallpaperClick = {},
+            onChangeScreensClick = {},
         )
     }
 }

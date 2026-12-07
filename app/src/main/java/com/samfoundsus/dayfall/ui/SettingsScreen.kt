@@ -44,6 +44,7 @@ import com.samfoundsus.dayfall.update.ReleaseInfo
 fun SettingsScreen(
     updateState: UpdateUiState,
     onNavigateBack: () -> Unit,
+    onOpenWallpaperScreens: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenUpdateUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -97,6 +98,34 @@ fun SettingsScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 8.dp),
             ) {
+                Text(
+                    text = stringResource(R.string.settings_section_wallpaper),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+
+                // Home and lock screen row
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenWallpaperScreens)
+                        .padding(horizontal = 16.dp, vertical = 16.dp)
+                        .testTag("settings_home_lock_row"),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_home_lock_screen),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_home_lock_screen_summary),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
                 Text(
                     text = stringResource(R.string.settings_section_about),
                     style = MaterialTheme.typography.titleMedium,
@@ -205,6 +234,7 @@ private fun SettingsScreenAvailablePreview() {
                 ReleaseInfo(versionName = "0.2.0", apkDownloadUrl = "https://example.com/Dayfall.apk")
             ),
             onNavigateBack = {},
+            onOpenWallpaperScreens = {},
             onCheckForUpdates = {},
             onOpenUpdateUrl = {},
         )

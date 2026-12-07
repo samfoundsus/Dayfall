@@ -13,6 +13,8 @@ class WallpaperRepository(context: Context) {
 
     fun getWallpaperFileStamp(isDark: Boolean): Long = liveStore.getLiveFileStamp(isDark)
 
+    fun getAccentArgb(isDark: Boolean): Int? = liveStore.getLiveAccentArgb(isDark)
+
     fun getScreenSize(): Pair<Int, Int> = liveStore.getScreenSize()
 
     fun getImage(

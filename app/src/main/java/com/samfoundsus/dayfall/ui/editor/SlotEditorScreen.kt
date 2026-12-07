@@ -40,7 +40,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,14 +65,22 @@ fun SlotEditorScreen(
     snackbarHostState: SnackbarHostState,
     onClose: () -> Unit,
     onBlurChanged: (Int) -> Unit,
+    onAccentChanged: (Int?) -> Unit,
     onSelectBlurTool: () -> Unit,
+    onSelectAccentTool: () -> Unit,
     onSelectPositionTool: () -> Unit,
     onSelectReplaceTool: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showCustomColorPicker by remember { mutableStateOf(false) }
+
     BackHandler(enabled = !session.isSaving) {
-        onClose()
+        if (showCustomColorPicker) {
+            showCustomColorPicker = false
+        } else {
+            onClose()
+        }
     }
 
     val titleRes = if (session.isDark) R.string.editor_title_dark else R.string.editor_title_light
@@ -117,7 +128,10 @@ fun SlotEditorScreen(
             EditorBottomControls(
                 session = session,
                 onBlurChanged = onBlurChanged,
+                onAccentChanged = onAccentChanged,
+                onOpenCustomColorPicker = { showCustomColorPicker = true },
                 onSelectBlurTool = onSelectBlurTool,
+                onSelectAccentTool = onSelectAccentTool,
                 onSelectPositionTool = onSelectPositionTool,
                 onSelectReplaceTool = onSelectReplaceTool,
                 onDone = onDone,
@@ -163,13 +177,28 @@ fun SlotEditorScreen(
             }
         }
     }
+
+    if (showCustomColorPicker) {
+        CustomColorPickerSheet(
+            initialArgb = session.workingSlot.accentArgb,
+            isDarkSlot = session.isDark,
+            onDismiss = { showCustomColorPicker = false },
+            onConfirm = { pickedArgb ->
+                onAccentChanged(pickedArgb)
+                showCustomColorPicker = false
+            },
+        )
+    }
 }
 
 @Composable
 private fun EditorBottomControls(
     session: EditorSession,
     onBlurChanged: (Int) -> Unit,
+    onAccentChanged: (Int?) -> Unit,
+    onOpenCustomColorPicker: () -> Unit,
     onSelectBlurTool: () -> Unit,
+    onSelectAccentTool: () -> Unit,
     onSelectPositionTool: () -> Unit,
     onSelectReplaceTool: () -> Unit,
     onDone: () -> Unit,
@@ -188,39 +217,53 @@ private fun EditorBottomControls(
                 .widthIn(max = 568.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (session.selectedTool == EditorTool.BLUR) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Row(
+            when (session.selectedTool) {
+                EditorTool.BLUR -> {
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(
-                            text = stringResource(R.string.tool_blur),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = session.workingSlot.blur.toString(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("editor_blur_value"),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tool_blur),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = session.workingSlot.blur.toString(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("editor_blur_value"),
+                            )
+                        }
+
+                        Slider(
+                            value = session.workingSlot.blur.toFloat(),
+                            onValueChange = { onBlurChanged(it.roundToInt()) },
+                            valueRange = 0f..100f,
+                            enabled = !session.isSaving,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("editor_blur_slider"),
                         )
                     }
+                }
 
-                    Slider(
-                        value = session.workingSlot.blur.toFloat(),
-                        onValueChange = { onBlurChanged(it.roundToInt()) },
-                        valueRange = 0f..100f,
+                EditorTool.ACCENT -> {
+                    AccentToolPanel(
+                        selectedAccentArgb = session.workingSlot.accentArgb,
+                        isDarkSlot = session.isDark,
                         enabled = !session.isSaving,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("editor_blur_slider"),
+                        onAccentSelected = onAccentChanged,
+                        onOpenCustomPicker = onOpenCustomColorPicker,
                     )
                 }
+
+                else -> Unit
             }
 
             Row(
@@ -229,7 +272,7 @@ private fun EditorBottomControls(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     EditorToolButton(
@@ -239,6 +282,15 @@ private fun EditorBottomControls(
                         enabled = !session.isSaving,
                         onClick = onSelectBlurTool,
                         testTag = "editor_tool_blur",
+                    )
+
+                    EditorToolButton(
+                        iconRes = R.drawable.ic_palette,
+                        label = stringResource(R.string.tool_accent),
+                        selected = session.selectedTool == EditorTool.ACCENT,
+                        enabled = !session.isSaving,
+                        onClick = onSelectAccentTool,
+                        testTag = "editor_tool_accent",
                     )
 
                     EditorToolButton(

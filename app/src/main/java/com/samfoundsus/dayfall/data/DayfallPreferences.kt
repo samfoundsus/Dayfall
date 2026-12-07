@@ -24,9 +24,13 @@ data class SlotDraft(
     val origin: SlotOrigin = SlotOrigin.PLACEHOLDER,
     val crop: NormalizedCropRect = NormalizedCropRect(),
     val blur: Int = 0,
+    val accentArgb: Int? = null,
 ) {
-    val isUneditedPlaceholder: Boolean
+    val isUneditedPlaceholderImage: Boolean
         get() = origin == SlotOrigin.PLACEHOLDER && blur == 0 && isFullCrop(crop)
+
+    val isUneditedPlaceholder: Boolean
+        get() = isUneditedPlaceholderImage && accentArgb == null
 
     private fun isFullCrop(rect: NormalizedCropRect): Boolean {
         val c = rect.clamped()
@@ -164,7 +168,13 @@ class DayfallPreferences(context: Context) {
             bottom = prefs.getFloat("${prefix}crop_b", 1f),
         ).clamped()
         val blur = prefs.getInt("${prefix}blur", 0).coerceIn(0, 100)
-        return SlotDraft(origin = origin, crop = crop, blur = blur)
+        val hasAccent = prefs.getBoolean("${prefix}has_accent", false)
+        val accentArgb = if (hasAccent) {
+            AccentColors.opaqueArgb(prefs.getInt("${prefix}accent_argb", 0))
+        } else {
+            null
+        }
+        return SlotDraft(origin = origin, crop = crop, blur = blur, accentArgb = accentArgb)
     }
 
     private fun writeSlot(
@@ -179,6 +189,13 @@ class DayfallPreferences(context: Context) {
         editor.putFloat("${prefix}crop_r", c.right)
         editor.putFloat("${prefix}crop_b", c.bottom)
         editor.putInt("${prefix}blur", slot.blur.coerceIn(0, 100))
+        if (slot.accentArgb != null) {
+            editor.putBoolean("${prefix}has_accent", true)
+            editor.putInt("${prefix}accent_argb", AccentColors.opaqueArgb(slot.accentArgb))
+        } else {
+            editor.putBoolean("${prefix}has_accent", false)
+            editor.remove("${prefix}accent_argb")
+        }
     }
 
     companion object {

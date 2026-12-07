@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
@@ -43,6 +44,7 @@ import kotlin.math.roundToInt
 
 enum class EditorTool {
     BLUR,
+    ACCENT,
     POSITION,
     REPLACE,
 }
@@ -87,6 +89,7 @@ data class HomeUiState(
     val draft: DraftState = DraftState(),
     val isSystemDarkMode: Boolean = false,
     val isDayfallActive: Boolean = false,
+    val isLockScreenDayfall: Boolean? = null,
     val hasDraftAutoSource: Boolean = false,
     val lightPreview: Bitmap? = null,
     val darkPreview: Bitmap? = null,
@@ -94,7 +97,10 @@ data class HomeUiState(
     val editorSession: EditorSession? = null,
     val cropSession: CropSession? = null,
     val updateState: UpdateUiState = UpdateUiState.Idle,
-)
+) {
+    val showLockScreenPrompt: Boolean
+        get() = isDayfallActive && isLockScreenDayfall == false
+}
 
 /**
  * State holder for Home, SlotEditor, Crop, and Settings screens.
@@ -103,7 +109,6 @@ data class HomeUiState(
  * previews on [Dispatchers.Default]. Live wallpaper files and `:wallpaper` broadcasts are
  * touched exclusively when the user taps Apply or Set wallpaper.
  *
- * TODO(Phase 5): Expose manual accent color override state.
  * TODO(Phase 6): Expose saved wallpaper pairs library.
  */
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -447,12 +452,32 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(editorSession = current.copy(selectedTool = nextTool))
                 }
             }
+            EditorTool.ACCENT -> {
+                _uiState.update { state ->
+                    val current = state.editorSession ?: return@update state
+                    val nextTool = if (current.selectedTool == EditorTool.ACCENT) null else EditorTool.ACCENT
+                    state.copy(editorSession = current.copy(selectedTool = nextTool))
+                }
+            }
             EditorTool.POSITION -> {
                 launchEditorPositionCrop(session)
             }
             EditorTool.REPLACE -> {
                 // Handled by MainActivity launching Photo Picker.
             }
+        }
+    }
+
+    fun onEditorAccentChanged(accentArgb: Int?) {
+        val normalized = accentArgb?.let { it or (0xFF shl 24) }
+        _uiState.update { state ->
+            val current = state.editorSession ?: return@update state
+            if (current.workingSlot.accentArgb == normalized) return@update state
+            state.copy(
+                editorSession = current.copy(
+                    workingSlot = current.workingSlot.copy(accentArgb = normalized),
+                ),
+            )
         }
     }
 
@@ -531,11 +556,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             origin = SlotOrigin.SOURCE,
                             crop = session.workingSlot.crop,
                             blur = session.workingSlot.blur,
+                            accentArgb = session.workingSlot.accentArgb,
                         )
                         val autoSlot = SlotDraft(
                             origin = SlotOrigin.AUTO,
                             crop = session.workingSlot.crop,
                             blur = 0,
+                            accentArgb = null,
                         )
                         currentDraft.copy(
                             lightSlot = if (sourceIsDark) autoSlot else sourceSlot,
@@ -1027,20 +1054,27 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private fun readSystemStatus(current: HomeUiState): HomeUiState {
         val app = getApplication<Application>()
         val isDark = DayfallWallpaperService.isNightMode(app.resources.configuration)
-        val isActive = isDayfallCurrentlySet(app)
+        val (isHomeActive, isLockActive) = readWallpaperActiveStatus(app)
         return current.copy(
             isSystemDarkMode = isDark,
-            isDayfallActive = isActive,
+            isDayfallActive = isHomeActive,
+            isLockScreenDayfall = isLockActive,
         )
     }
 
-    private fun isDayfallCurrentlySet(app: Application): Boolean {
+    private fun readWallpaperActiveStatus(app: Application): Pair<Boolean, Boolean?> {
         return try {
-            val currentInfo = WallpaperManager.getInstance(app).wallpaperInfo ?: return false
+            val wm = WallpaperManager.getInstance(app)
             val expectedComponent = ComponentName(app, DayfallWallpaperService::class.java)
-            currentInfo.component == expectedComponent
+            val isHomeActive = wm.wallpaperInfo?.component == expectedComponent
+            val isLockActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                wm.getWallpaperInfo(WallpaperManager.FLAG_LOCK)?.component == expectedComponent
+            } else {
+                null
+            }
+            isHomeActive to isLockActive
         } catch (_: Exception) {
-            false
+            false to null
         }
     }
 

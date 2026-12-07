@@ -17,6 +17,7 @@ import android.util.Log
 import android.view.SurfaceHolder
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import com.samfoundsus.dayfall.data.AccentColors
 import com.samfoundsus.dayfall.data.WallpaperRepository
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.max
@@ -194,7 +195,6 @@ class DayfallWallpaperService : WallpaperService() {
 
         @RequiresApi(Build.VERSION_CODES.O_MR1)
         override fun onComputeColors(): WallpaperColors? {
-            // TODO(Phase 5): Return user-configured manual accent override colors when enabled.
             val isDark = isNightMode(resources.configuration)
             val fileStamp = repository.getWallpaperFileStamp(isDark)
 
@@ -207,7 +207,17 @@ class DayfallWallpaperService : WallpaperService() {
                 return cachedColors
             }
 
-            // Load the active mode's bitmap first (releasing any previous mode's bitmap),
+            // If the live slot has a manual accent override, build WallpaperColors directly from it.
+            val manualAccent = repository.getAccentArgb(isDark)
+            if (manualAccent != null) {
+                val computed = AccentColors.buildWallpaperColors(manualAccent, isDark)
+                currentColors = computed
+                currentColorsModeIsDark = isDark
+                currentColorsFileStamp = fileStamp
+                return computed
+            }
+
+            // Auto mode: load the active mode's bitmap first (releasing any previous mode's bitmap),
             // compute colors from it, and drop it again if the engine is currently hidden.
             val needLoad = activeBitmap == null ||
                 activeBitmap?.isRecycled == true ||
@@ -258,7 +268,7 @@ class DayfallWallpaperService : WallpaperService() {
             lastDrawnModeIsDark = isDark
             lastDrawnFileStamp = fileStamp
 
-            // 3. Compute WallpaperColors from that newly loaded bitmap, then notify Android.
+            // 3. Compute WallpaperColors from manual live accent (or newly loaded bitmap), then notify Android.
             val colorsStale = currentColors == null ||
                 currentColorsModeIsDark != isDark ||
                 currentColorsFileStamp != fileStamp
@@ -267,13 +277,27 @@ class DayfallWallpaperService : WallpaperService() {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 &&
                 (modeOrFileChanged || colorsStale || forceNotifyColors)
             ) {
-                val bitmap = activeBitmap
-                if (bitmap != null && !bitmap.isRecycled) {
-                    currentColors = WallpaperColors.fromBitmap(bitmap)
+                val manualAccent = repository.getAccentArgb(isDark)
+                val computed = if (manualAccent != null) {
+                    AccentColors.buildWallpaperColors(manualAccent, isDark)
+                } else {
+                    val bitmap = activeBitmap
+                    if (bitmap != null && !bitmap.isRecycled) {
+                        WallpaperColors.fromBitmap(bitmap)
+                    } else {
+                        null
+                    }
+                }
+                if (computed != null) {
+                    currentColors = computed
                     currentColorsModeIsDark = isDark
                     currentColorsFileStamp = fileStamp
                     notifyColorsChanged()
-                    Log.d(TAG, "Notified WallpaperColors changed for ${modeName(isDark)} mode")
+                    Log.d(
+                        TAG,
+                        "Notified WallpaperColors changed for ${modeName(isDark)} mode " +
+                            "(manualAccent=${manualAccent != null})",
+                    )
                 }
             }
         }

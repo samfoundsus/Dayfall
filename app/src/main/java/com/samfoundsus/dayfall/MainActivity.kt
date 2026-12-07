@@ -141,6 +141,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                fun openWallpaperScreens() {
+                    val launched = launchLiveWallpaperPreview()
+                    if (!launched) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                getString(R.string.error_no_wallpaper_picker)
+                            )
+                        }
+                    }
+                }
+
                 val cropSession = uiState.cropSession
                 val editorSession = uiState.editorSession
 
@@ -159,7 +170,9 @@ class MainActivity : ComponentActivity() {
                             snackbarHostState = snackbarHostState,
                             onClose = viewModel::onEditorCancel,
                             onBlurChanged = viewModel::onEditorBlurChanged,
+                            onAccentChanged = viewModel::onEditorAccentChanged,
                             onSelectBlurTool = { viewModel.onEditorToolSelected(EditorTool.BLUR) },
+                            onSelectAccentTool = { viewModel.onEditorToolSelected(EditorTool.ACCENT) },
                             onSelectPositionTool = { viewModel.onEditorToolSelected(EditorTool.POSITION) },
                             onSelectReplaceTool = {
                                 launchPhotoPicker(isDark = editorSession.isDark, forEditor = true)
@@ -172,6 +185,7 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(
                             updateState = uiState.updateState,
                             onNavigateBack = { showSettings = false },
+                            onOpenWallpaperScreens = ::openWallpaperScreens,
                             onCheckForUpdates = viewModel::checkForUpdatesManually,
                             onOpenUpdateUrl = ::openUrlInBrowser,
                         )
@@ -196,16 +210,10 @@ class MainActivity : ComponentActivity() {
                             onApplyClick = viewModel::onApplyDraft,
                             onSetWallpaperClick = {
                                 viewModel.onSetWallpaperRequested {
-                                    val launched = launchLiveWallpaperPreview()
-                                    if (!launched) {
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                getString(R.string.error_no_wallpaper_picker)
-                                            )
-                                        }
-                                    }
+                                    openWallpaperScreens()
                                 }
                             },
+                            onChangeScreensClick = ::openWallpaperScreens,
                         )
                     }
                 }

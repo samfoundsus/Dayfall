@@ -52,10 +52,32 @@ class LiveWallpaperStore(private val context: Context) {
         return file.exists() && file.length() > 0L
     }
 
+    fun getLiveAccentsFile(): File = File(context.filesDir, LIVE_ACCENTS_FILE_NAME)
+
+    fun getLiveAccentArgb(isDark: Boolean): Int? {
+        val file = getLiveAccentsFile()
+        if (!file.exists() || file.length() == 0L) return null
+        val key = if (isDark) "dark=" else "light="
+        return try {
+            val line = file.readLines().firstOrNull { it.startsWith(key) } ?: return null
+            val raw = line.substring(key.length).trim()
+            if (raw.isEmpty() || raw.equals(ACCENT_AUTO_VALUE, ignoreCase = true)) {
+                null
+            } else {
+                val parsed = raw.removePrefix("#").toLong(16).toInt()
+                AccentColors.opaqueArgb(parsed)
+            }
+        } catch (e: Exception) {
+            Log.e(LOG_TAG, "Failed reading live accent for ${modeName(isDark)}", e)
+            null
+        }
+    }
+
     fun getLiveFileStamp(isDark: Boolean): Long {
         val file = getLiveFile(isDark)
-        if (!file.exists()) return 0L
-        return (file.lastModified() * 31L) xor file.length()
+        val filePart = if (!file.exists()) 0L else (file.lastModified() * 31L) xor file.length()
+        val accentPart = (getLiveAccentArgb(isDark)?.toLong() ?: -1L) * 131L
+        return filePart xor accentPart
     }
 
     /**
@@ -99,18 +121,22 @@ class LiveWallpaperStore(private val context: Context) {
     fun applyLivePair(
         renderLight: () -> LiveSlotCommit?,
         renderDark: () -> LiveSlotCommit?,
+        lightAccentArgb: Int? = null,
+        darkAccentArgb: Int? = null,
         sendReloadBroadcast: Boolean = true,
     ): Boolean {
         val lightTmp = File(context.filesDir, LIGHT_TEMP_FILE_NAME)
         val lightThumbTmp = File(context.filesDir, LIGHT_THUMB_TEMP_FILE_NAME)
         val darkTmp = File(context.filesDir, DARK_TEMP_FILE_NAME)
         val darkThumbTmp = File(context.filesDir, DARK_THUMB_TEMP_FILE_NAME)
+        val accentsTmp = File(context.filesDir, LIVE_ACCENTS_TEMP_FILE_NAME)
 
         fun cleanupTemps() {
             lightTmp.delete()
             lightThumbTmp.delete()
             darkTmp.delete()
             darkThumbTmp.delete()
+            accentsTmp.delete()
         }
 
         return try {
@@ -156,11 +182,18 @@ class LiveWallpaperStore(private val context: Context) {
                 }
             }
 
-            // Stage 3: Both succeeded — commit atomically.
+            // Stage 2b: write live_accents.tmp next to image temp files before atomic commit.
+            if (!writeLiveAccentsFile(accentsTmp, lightAccentArgb, darkAccentArgb)) {
+                cleanupTemps()
+                return false
+            }
+
+            // Stage 3: Both images and accent metadata succeeded — commit atomically.
             val lightFinal = getLiveFile(isDark = false)
             val lightThumbFinal = getLiveThumbnailFile(isDark = false)
             val darkFinal = getLiveFile(isDark = true)
             val darkThumbFinal = getLiveThumbnailFile(isDark = true)
+            val accentsFinal = getLiveAccentsFile()
 
             if (lightDelete) {
                 lightFinal.delete()
@@ -182,6 +215,11 @@ class LiveWallpaperStore(private val context: Context) {
                     return false
                 }
                 replaceFile(darkThumbTmp, darkThumbFinal)
+            }
+
+            if (!replaceFile(accentsTmp, accentsFinal)) {
+                cleanupTemps()
+                return false
             }
 
             if (sendReloadBroadcast) {
@@ -252,6 +290,27 @@ class LiveWallpaperStore(private val context: Context) {
             }
         } catch (e: Exception) {
             Log.e(LOG_TAG, "Failed writing ${file.name}", e)
+            false
+        }
+    }
+
+    private fun writeLiveAccentsFile(
+        targetFile: File,
+        lightAccentArgb: Int?,
+        darkAccentArgb: Int?,
+    ): Boolean {
+        val lightValue = lightAccentArgb?.let {
+            String.format("%08X", AccentColors.opaqueArgb(it))
+        } ?: ACCENT_AUTO_VALUE
+        val darkValue = darkAccentArgb?.let {
+            String.format("%08X", AccentColors.opaqueArgb(it))
+        } ?: ACCENT_AUTO_VALUE
+        val content = "light=$lightValue\ndark=$darkValue\n"
+        return try {
+            targetFile.writeText(content)
+            true
+        } catch (e: Exception) {
+            Log.e(LOG_TAG, "Failed writing ${targetFile.name}", e)
             false
         }
     }
@@ -345,6 +404,9 @@ class LiveWallpaperStore(private val context: Context) {
         const val DARK_THUMB_FILE_NAME = "dark_thumb.jpg"
         private const val LIGHT_THUMB_TEMP_FILE_NAME = "light_thumb.tmp"
         private const val DARK_THUMB_TEMP_FILE_NAME = "dark_thumb.tmp"
+        private const val LIVE_ACCENTS_FILE_NAME = "live_accents.txt"
+        private const val LIVE_ACCENTS_TEMP_FILE_NAME = "live_accents.tmp"
+        private const val ACCENT_AUTO_VALUE = "auto"
 
         private const val JPEG_QUALITY = 95
         private const val THUMBNAIL_JPEG_QUALITY = 85

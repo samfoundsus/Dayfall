@@ -1,5 +1,6 @@
 package com.samfoundsus.dayfall
 
+import com.samfoundsus.dayfall.data.AccentColors
 import com.samfoundsus.dayfall.data.DraftState
 import com.samfoundsus.dayfall.data.SlotDraft
 import com.samfoundsus.dayfall.data.SlotOrigin
@@ -221,5 +222,54 @@ class DayfallUnitTest {
         assertTrue(UpdateChecker.isNewerVersion("1.0.0", "0.9.9"))
         assertFalse(UpdateChecker.isNewerVersion("0.2.0", "0.2.0"))
         assertFalse(UpdateChecker.isNewerVersion("0.1.9", "0.2.0"))
+    }
+
+    @Test
+    fun `derivePalette rotates hue by 30 and 60 degrees keeping saturation and lightness`() {
+        val base = AccentColors.hslToRgb(hue = 210f, saturation = 0.7f, lightness = 0.5f)
+        val palette = AccentColors.derivePalette(base, isDark = false)
+
+        val pHsl = AccentColors.rgbToHsl(palette.primaryArgb)
+        val sHsl = AccentColors.rgbToHsl(palette.secondaryArgb)
+        val tHsl = AccentColors.rgbToHsl(palette.tertiaryArgb)
+
+        assertEquals(210f, pHsl[0], 1.5f)
+        assertEquals(240f, sHsl[0], 1.5f)
+        assertEquals(270f, tHsl[0], 1.5f)
+
+        assertEquals(pHsl[1], sHsl[1], 0.03f)
+        assertEquals(pHsl[1], tHsl[1], 0.03f)
+        assertEquals(pHsl[2], sHsl[2], 0.02f)
+        assertEquals(pHsl[2], tHsl[2], 0.02f)
+    }
+
+    @Test
+    fun `computeWallpaperColorSpec sets API 31+ hints and omits them below API 31`() {
+        val accent = 0xFF3B82F6.toInt()
+
+        val lightApi31 = AccentColors.computeWallpaperColorSpec(accent, isDark = false, sdkInt = 31)
+        assertEquals(accent, lightApi31.primaryArgb)
+        assertEquals(AccentColors.HINT_SUPPORTS_DARK_TEXT, lightApi31.colorHints)
+
+        val darkApi34 = AccentColors.computeWallpaperColorSpec(accent, isDark = true, sdkInt = 34)
+        assertEquals(accent, darkApi34.primaryArgb)
+        assertEquals(AccentColors.HINT_SUPPORTS_DARK_THEME, darkApi34.colorHints)
+
+        val lightApi29 = AccentColors.computeWallpaperColorSpec(accent, isDark = false, sdkInt = 29)
+        assertEquals(0, lightApi29.colorHints)
+
+        val darkApi30 = AccentColors.computeWallpaperColorSpec(accent, isDark = true, sdkInt = 30)
+        assertEquals(0, darkApi30.colorHints)
+    }
+
+    @Test
+    fun `slot with manual accent on placeholder is resettable without forcing image rewrite`() {
+        val defaultSlot = SlotDraft()
+        assertTrue(defaultSlot.isUneditedPlaceholderImage)
+        assertTrue(defaultSlot.isUneditedPlaceholder)
+
+        val accentedPlaceholder = SlotDraft(accentArgb = 0xFFEF4444.toInt())
+        assertTrue(accentedPlaceholder.isUneditedPlaceholderImage)
+        assertFalse(accentedPlaceholder.isUneditedPlaceholder)
     }
 }
