@@ -57,4 +57,14 @@ class DayfallUnitTest {
         assertEquals(15f, clampedX, 0.01f)
         assertEquals(0f, clampedY, 0.01f)
     }
+
+    @Test
+    fun `calculateSampleSizeForMaxDim downsamples large photos within limit`() {
+        val sample = WallpaperRepository.calculateSampleSizeForMaxDim(
+            sourceWidth = 6000,
+            sourceHeight = 4000,
+            maxDim = 2000,
+        )
+        assertEquals(4, sample)
+    }
 }

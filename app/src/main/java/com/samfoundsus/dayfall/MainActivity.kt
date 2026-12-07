@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
                             } catch (_: ActivityNotFoundException) {
                                 scope.launch {
                                     snackbarHostState.showSnackbar(
-                                        getString(R.string.error_load_image)
+                                        getString(R.string.error_image_read)
                                     )
                                 }
                             }

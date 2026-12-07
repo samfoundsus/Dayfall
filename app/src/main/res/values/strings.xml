@@ -14,6 +14,8 @@
     <string name="cd_light_wallpaper_preview">Light mode wallpaper preview</string>
     <string name="cd_dark_wallpaper_preview">Dark mode wallpaper preview</string>
     <string name="cd_wallpaper_options">More options for %1$s wallpaper</string>
-    <string name="error_load_image">Couldn\'t load that image</string>
+    <string name="error_image_too_large">Image is too large</string>
+    <string name="error_image_unsupported">Unsupported image format</string>
+    <string name="error_image_read">Couldn\'t read that image</string>
     <string name="error_no_wallpaper_picker">No live wallpaper picker is available on this device.</string>
 </resources>

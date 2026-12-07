@@ -9,9 +9,12 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.samfoundsus.dayfall.data.ImageLoadFailureReason
+import com.samfoundsus.dayfall.data.ImageLoadResult
 import com.samfoundsus.dayfall.data.WallpaperRepository
 import com.samfoundsus.dayfall.service.DayfallWallpaperService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -40,6 +43,7 @@ data class HomeUiState(
 
 /**
  * State holder for the Home and Crop screens.
+ * Holds only small preview thumbnails (max 512 px) in state to keep UI memory low.
  *
  * TODO(Phase 3): Support generating light/dark counterparts from one picked image.
  * TODO(Phase 5): Expose manual accent color override state.
@@ -56,7 +60,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val snackbarMessages: SharedFlow<Int> = _snackbarMessages.asSharedFlow()
 
     init {
-        loadPreviews()
+        loadThumbnails()
     }
 
     fun refreshStatus() {
@@ -65,27 +69,36 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onImagePicked(isDark: Boolean, uri: Uri) {
         viewModelScope.launch {
-            val decoded = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 repository.decodeUriForCrop(uri)
             }
-            if (decoded == null) {
-                _snackbarMessages.tryEmit(R.string.error_load_image)
-            } else {
-                _uiState.update { state ->
-                    state.copy(
-                        cropSession = CropSession(
-                            isDark = isDark,
-                            bitmap = decoded,
-                            isSaving = false,
+            when (result) {
+                is ImageLoadResult.Success -> {
+                    val previousCropBitmap = _uiState.value.cropSession?.bitmap
+                    _uiState.update { state ->
+                        state.copy(
+                            cropSession = CropSession(
+                                isDark = isDark,
+                                bitmap = result.bitmap,
+                                isSaving = false,
+                            )
                         )
-                    )
+                    }
+                    if (previousCropBitmap != null && previousCropBitmap != result.bitmap) {
+                        scheduleBitmapRecycle(previousCropBitmap)
+                    }
+                }
+                is ImageLoadResult.Failure -> {
+                    _snackbarMessages.tryEmit(mapFailureToMessageRes(result.reason))
                 }
             }
         }
     }
 
     fun onCropCancel() {
+        val bitmapToRelease = _uiState.value.cropSession?.bitmap
         _uiState.update { state -> state.copy(cropSession = null) }
+        scheduleBitmapRecycle(bitmapToRelease)
     }
 
     fun onCropDone(sourceCropRect: RectF) {
@@ -106,23 +119,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (saved) {
-                val updatedPreview = withContext(Dispatchers.IO) {
-                    repository.getImage(
-                        isDark = session.isDark,
-                        targetWidth = PREVIEW_TARGET_WIDTH,
-                        targetHeight = PREVIEW_TARGET_HEIGHT,
-                    )
+                val updatedThumb = withContext(Dispatchers.IO) {
+                    repository.getThumbnail(isDark = session.isDark)
                 }
                 _uiState.update { state ->
                     if (session.isDark) {
                         state.copy(
-                            darkPreview = updatedPreview,
+                            darkPreview = updatedThumb,
                             hasCustomDark = repository.hasCustomWallpaper(isDark = true),
                             cropSession = null,
                         )
                     } else {
                         state.copy(
-                            lightPreview = updatedPreview,
+                            lightPreview = updatedThumb,
                             hasCustomLight = repository.hasCustomWallpaper(isDark = false),
                             cropSession = null,
                         )
@@ -130,7 +139,20 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } else {
                 _uiState.update { state -> state.copy(cropSession = null) }
-                _snackbarMessages.tryEmit(R.string.error_load_image)
+                _snackbarMessages.tryEmit(R.string.error_image_read)
+            }
+
+            // Recycle the source crop bitmap after CropScreen leaves composition and flushes its frame.
+            scheduleBitmapRecycle(session.bitmap)
+        }
+    }
+
+    private fun scheduleBitmapRecycle(bitmap: Bitmap?) {
+        if (bitmap == null || bitmap.isRecycled) return
+        viewModelScope.launch {
+            delay(RECYCLE_DELAY_MS)
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
             }
         }
     }
@@ -140,22 +162,18 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.IO) {
                 repository.resetWallpaper(isDark)
             }
-            val restoredPreview = withContext(Dispatchers.IO) {
-                repository.getImage(
-                    isDark = isDark,
-                    targetWidth = PREVIEW_TARGET_WIDTH,
-                    targetHeight = PREVIEW_TARGET_HEIGHT,
-                )
+            val restoredThumb = withContext(Dispatchers.IO) {
+                repository.getThumbnail(isDark = isDark)
             }
             _uiState.update { state ->
                 if (isDark) {
                     state.copy(
-                        darkPreview = restoredPreview,
+                        darkPreview = restoredThumb,
                         hasCustomDark = repository.hasCustomWallpaper(isDark = true),
                     )
                 } else {
                     state.copy(
-                        lightPreview = restoredPreview,
+                        lightPreview = restoredThumb,
                         hasCustomLight = repository.hasCustomWallpaper(isDark = false),
                     )
                 }
@@ -163,20 +181,20 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun loadPreviews() {
+    override fun onCleared() {
+        val cropBitmap = _uiState.value.cropSession?.bitmap
+        if (cropBitmap != null && !cropBitmap.isRecycled) {
+            cropBitmap.recycle()
+        }
+        super.onCleared()
+    }
+
+    private fun loadThumbnails() {
         viewModelScope.launch {
             val (lightBmp, darkBmp, hasLight, hasDark) = withContext(Dispatchers.IO) {
-                PreviewLoadResult(
-                    light = repository.getImage(
-                        isDark = false,
-                        targetWidth = PREVIEW_TARGET_WIDTH,
-                        targetHeight = PREVIEW_TARGET_HEIGHT,
-                    ),
-                    dark = repository.getImage(
-                        isDark = true,
-                        targetWidth = PREVIEW_TARGET_WIDTH,
-                        targetHeight = PREVIEW_TARGET_HEIGHT,
-                    ),
+                ThumbnailLoadResult(
+                    light = repository.getThumbnail(isDark = false),
+                    dark = repository.getThumbnail(isDark = true),
                     hasCustomLight = repository.hasCustomWallpaper(isDark = false),
                     hasCustomDark = repository.hasCustomWallpaper(isDark = true),
                 )
@@ -189,6 +207,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     hasCustomDark = hasDark,
                 )
             }
+        }
+    }
+
+    private fun mapFailureToMessageRes(reason: ImageLoadFailureReason): Int {
+        return when (reason) {
+            ImageLoadFailureReason.TOO_LARGE -> R.string.error_image_too_large
+            ImageLoadFailureReason.UNSUPPORTED_FORMAT -> R.string.error_image_unsupported
+            ImageLoadFailureReason.READ_ERROR -> R.string.error_image_read
         }
     }
 
@@ -212,7 +238,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private data class PreviewLoadResult(
+    private data class ThumbnailLoadResult(
         val light: Bitmap?,
         val dark: Bitmap?,
         val hasCustomLight: Boolean,
@@ -220,7 +246,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     companion object {
-        private const val PREVIEW_TARGET_WIDTH = 540
-        private const val PREVIEW_TARGET_HEIGHT = 1170
+        private const val RECYCLE_DELAY_MS = 100L
     }
 }

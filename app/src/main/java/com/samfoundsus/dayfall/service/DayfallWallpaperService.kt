@@ -1,6 +1,10 @@
 package com.samfoundsus.dayfall.service
 
 import android.app.WallpaperColors
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -12,26 +16,21 @@ import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.SurfaceHolder
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import com.samfoundsus.dayfall.data.WallpaperRepository
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.launch
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.max
 
 /**
- * Core live wallpaper service for Dayfall.
+ * Core live wallpaper service for Dayfall, running in its own `:wallpaper` process.
  *
- * Draws a single static frame whenever the system theme, visibility, surface dimensions,
- * or saved wallpaper files change so battery and memory overhead remain minimal.
+ * Holds at most one screen-sized bitmap while visible, releases it when hidden or under memory
+ * pressure, reloads via explicit package-scoped broadcasts from the UI process, and notifies
+ * Android whenever the active [WallpaperColors] change.
  */
 class DayfallWallpaperService : WallpaperService() {
 
     private lateinit var repository: WallpaperRepository
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     // Multiple engines can coexist (e.g., active home screen engine + wallpaper picker preview).
     private val activeEngines = CopyOnWriteArraySet<DayfallEngine>()
@@ -39,21 +38,6 @@ class DayfallWallpaperService : WallpaperService() {
     override fun onCreate() {
         super.onCreate()
         repository = WallpaperRepository(applicationContext)
-
-        serviceScope.launch {
-            WallpaperRepository.wallpaperVersion
-                .drop(1)
-                .collect { version ->
-                    activeEngines.forEach { engine ->
-                        engine.onWallpaperAssetsUpdated(version)
-                    }
-                }
-        }
-    }
-
-    override fun onDestroy() {
-        serviceScope.cancel()
-        super.onDestroy()
     }
 
     override fun onCreateEngine(): Engine = DayfallEngine()
@@ -66,6 +50,14 @@ class DayfallWallpaperService : WallpaperService() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Log.d(TAG, "onTrimMemory(level=$level): releasing cached wallpaper bitmaps")
+        activeEngines.forEach { engine ->
+            engine.dropCachedBitmap()
+        }
+    }
+
     private inner class DayfallEngine : Engine() {
 
         private val drawPaint = Paint(
@@ -73,25 +65,36 @@ class DayfallWallpaperService : WallpaperService() {
         )
         private val centerCropMatrix = Matrix()
 
-        // Only the bitmap for the active theme mode is kept in memory.
+        // Holds only the single bitmap for the active theme while visible.
         private var activeBitmap: Bitmap? = null
         private var activeModeIsDark: Boolean? = null
-        private var loadedAssetVersion: Long = -1L
+        private var loadedFileStamp: Long = -1L
 
-        // Track last drawn mode and asset version so redraws and color notifications never loop.
+        // Tracks last drawn mode and on-disk file stamp so notifications never fire in a loop.
         private var lastDrawnModeIsDark: Boolean? = null
-        private var lastDrawnAssetVersion: Long = -1L
+        private var lastDrawnFileStamp: Long = -1L
 
         private var currentColors: WallpaperColors? = null
         private var currentColorsModeIsDark: Boolean? = null
-        private var currentColorsAssetVersion: Long = -1L
+        private var currentColorsFileStamp: Long = -1L
 
         private var surfaceWidth: Int = 0
         private var surfaceHeight: Int = 0
+        private var engineVisible: Boolean = false
+        private var receiverRegistered: Boolean = false
+
+        private val reloadReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == WallpaperRepository.ACTION_WALLPAPER_UPDATED) {
+                    onWallpaperUpdatedFromBroadcast()
+                }
+            }
+        }
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             activeEngines.add(this)
+            registerReloadReceiver()
         }
 
         override fun onSurfaceChanged(
@@ -106,111 +109,112 @@ class DayfallWallpaperService : WallpaperService() {
             surfaceHeight = height
 
             val isDark = isNightMode(resources.configuration)
-            val assetVersion = WallpaperRepository.wallpaperVersion.value
+            val fileStamp = repository.getWallpaperFileStamp(isDark)
             applyWallpaperUpdate(
                 holder = holder,
                 isDark = isDark,
-                assetVersion = assetVersion,
+                fileStamp = fileStamp,
                 forceReloadBitmap = dimensionsChanged,
             )
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
-            if (!visible) return
+            engineVisible = visible
 
-            // Re-check system night mode and saved asset version on visibility gain
-            // in case a theme toggle or image edit happened while hidden.
-            val isDark = isNightMode(resources.configuration)
-            val assetVersion = WallpaperRepository.wallpaperVersion.value
-            val changed = lastDrawnModeIsDark != isDark ||
-                lastDrawnAssetVersion != assetVersion ||
-                activeBitmap == null ||
-                activeBitmap?.isRecycled == true
-
-            if (changed) {
-                applyWallpaperUpdate(
-                    holder = surfaceHolder,
-                    isDark = isDark,
-                    assetVersion = assetVersion,
-                    forceReloadBitmap = true,
-                )
-            } else {
-                drawCurrentFrame(surfaceHolder)
+            if (!visible) {
+                // Release the bitmap while hidden/screen-off; the system keeps the last drawn frame.
+                releaseBitmapOnly()
+                return
             }
+
+            // Reload on visibility gain so we always draw the current mode and latest saved file.
+            val isDark = isNightMode(resources.configuration)
+            val fileStamp = repository.getWallpaperFileStamp(isDark)
+            applyWallpaperUpdate(
+                holder = surfaceHolder,
+                isDark = isDark,
+                fileStamp = fileStamp,
+                forceReloadBitmap = activeBitmap == null || activeBitmap?.isRecycled == true,
+            )
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
-            releaseActiveBitmap()
+            engineVisible = false
+            releaseAllState()
         }
 
         override fun onDestroy() {
+            unregisterReloadReceiver()
             activeEngines.remove(this)
-            releaseActiveBitmap()
+            releaseAllState()
             super.onDestroy()
         }
 
-        fun onThemeChanged(isDark: Boolean) {
-            val assetVersion = WallpaperRepository.wallpaperVersion.value
-            if (
-                lastDrawnModeIsDark == isDark &&
-                lastDrawnAssetVersion == assetVersion &&
-                activeBitmap != null &&
-                activeBitmap?.isRecycled == false
-            ) {
-                return
-            }
-            applyWallpaperUpdate(
-                holder = surfaceHolder,
-                isDark = isDark,
-                assetVersion = assetVersion,
-                forceReloadBitmap = true,
-            )
+        fun dropCachedBitmap() {
+            releaseBitmapOnly()
         }
 
-        fun onWallpaperAssetsUpdated(version: Long) {
-            val isDark = isNightMode(resources.configuration)
-            if (
-                lastDrawnModeIsDark == isDark &&
-                lastDrawnAssetVersion == version &&
-                activeBitmap != null &&
-                activeBitmap?.isRecycled == false
-            ) {
+        fun onThemeChanged(isDark: Boolean) {
+            val fileStamp = repository.getWallpaperFileStamp(isDark)
+            if (lastDrawnModeIsDark == isDark && lastDrawnFileStamp == fileStamp) {
                 return
             }
+
             applyWallpaperUpdate(
                 holder = surfaceHolder,
                 isDark = isDark,
-                assetVersion = version,
+                fileStamp = fileStamp,
                 forceReloadBitmap = true,
             )
+
+            // If hidden when the theme switched, drop the bitmap immediately after updating colors.
+            if (!engineVisible) {
+                releaseBitmapOnly()
+            }
+        }
+
+        private fun onWallpaperUpdatedFromBroadcast() {
+            val isDark = isNightMode(resources.configuration)
+            val fileStamp = repository.getWallpaperFileStamp(isDark)
+
+            applyWallpaperUpdate(
+                holder = surfaceHolder,
+                isDark = isDark,
+                fileStamp = fileStamp,
+                forceReloadBitmap = true,
+                forceNotifyColors = true,
+            )
+
+            if (!engineVisible) {
+                releaseBitmapOnly()
+            }
         }
 
         @RequiresApi(Build.VERSION_CODES.O_MR1)
         override fun onComputeColors(): WallpaperColors? {
             // TODO(Phase 5): Return user-configured manual accent override colors when enabled.
             val isDark = isNightMode(resources.configuration)
-            val assetVersion = WallpaperRepository.wallpaperVersion.value
+            val fileStamp = repository.getWallpaperFileStamp(isDark)
 
             val cachedColors = currentColors
             if (
                 cachedColors != null &&
                 currentColorsModeIsDark == isDark &&
-                currentColorsAssetVersion == assetVersion
+                currentColorsFileStamp == fileStamp
             ) {
                 return cachedColors
             }
 
-            // Ensure the bitmap for the active mode is loaded before computing colors,
-            // releasing any bitmap from the opposite mode.
-            if (
-                activeBitmap == null ||
+            // Load the active mode's bitmap first (releasing any previous mode's bitmap),
+            // compute colors from it, and drop it again if the engine is currently hidden.
+            val needLoad = activeBitmap == null ||
                 activeBitmap?.isRecycled == true ||
                 activeModeIsDark != isDark ||
-                loadedAssetVersion != assetVersion
-            ) {
-                loadActiveBitmap(isDark, surfaceWidth, surfaceHeight, assetVersion)
+                loadedFileStamp != fileStamp
+            if (needLoad) {
+                loadActiveBitmap(isDark, fileStamp)
             }
 
             val bitmap = activeBitmap ?: return null
@@ -219,87 +223,116 @@ class DayfallWallpaperService : WallpaperService() {
             val computed = WallpaperColors.fromBitmap(bitmap)
             currentColors = computed
             currentColorsModeIsDark = isDark
-            currentColorsAssetVersion = assetVersion
+            currentColorsFileStamp = fileStamp
+
+            if (!engineVisible) {
+                releaseBitmapOnly()
+            }
             return computed
         }
 
         private fun applyWallpaperUpdate(
             holder: SurfaceHolder,
             isDark: Boolean,
-            assetVersion: Long,
+            fileStamp: Long,
             forceReloadBitmap: Boolean,
+            forceNotifyColors: Boolean = false,
         ) {
-            val modeOrAssetChanged = lastDrawnModeIsDark != isDark ||
-                lastDrawnAssetVersion != assetVersion
+            val modeOrFileChanged = lastDrawnModeIsDark != isDark ||
+                lastDrawnFileStamp != fileStamp
 
-            // 1. Load the downsampled bitmap for the current mode and release the previous one.
+            // 1. Release old bitmap and load the downsampled bitmap for the current mode.
             val needsBitmapLoad = forceReloadBitmap ||
-                modeOrAssetChanged ||
+                modeOrFileChanged ||
                 activeBitmap == null ||
                 activeBitmap?.isRecycled == true ||
                 activeModeIsDark != isDark ||
-                loadedAssetVersion != assetVersion
+                loadedFileStamp != fileStamp
 
             if (needsBitmapLoad) {
-                loadActiveBitmap(isDark, surfaceWidth, surfaceHeight, assetVersion)
+                loadActiveBitmap(isDark, fileStamp)
             }
 
-            // 2. Draw the loaded bitmap to the wallpaper surface.
+            // 2. Draw the loaded bitmap to the surface.
             drawCurrentFrame(holder)
             lastDrawnModeIsDark = isDark
-            lastDrawnAssetVersion = assetVersion
+            lastDrawnFileStamp = fileStamp
 
-            // 3. Compute WallpaperColors from that newly loaded bitmap, then notify the system.
+            // 3. Compute WallpaperColors from that newly loaded bitmap, then notify Android.
             val colorsStale = currentColors == null ||
                 currentColorsModeIsDark != isDark ||
-                currentColorsAssetVersion != assetVersion
+                currentColorsFileStamp != fileStamp
 
             if (
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 &&
-                (modeOrAssetChanged || colorsStale)
+                (modeOrFileChanged || colorsStale || forceNotifyColors)
             ) {
                 val bitmap = activeBitmap
                 if (bitmap != null && !bitmap.isRecycled) {
                     currentColors = WallpaperColors.fromBitmap(bitmap)
                     currentColorsModeIsDark = isDark
-                    currentColorsAssetVersion = assetVersion
+                    currentColorsFileStamp = fileStamp
                     notifyColorsChanged()
                     Log.d(TAG, "Notified WallpaperColors changed for ${modeName(isDark)} mode")
                 }
             }
         }
 
-        private fun loadActiveBitmap(isDark: Boolean, width: Int, height: Int, version: Long) {
-            val targetWidth = if (width > 0) width else resources.displayMetrics.widthPixels
-            val targetHeight = if (height > 0) height else resources.displayMetrics.heightPixels
+        private fun loadActiveBitmap(isDark: Boolean, fileStamp: Long) {
+            // Release previous bitmap BEFORE decoding the next one so two bitmaps never coexist.
+            releaseBitmapOnly()
 
-            val previousBitmap = activeBitmap
+            val (screenW, screenH) = repository.getScreenSize()
+            val targetWidth = if (surfaceWidth > 0) surfaceWidth else screenW
+            val targetHeight = if (surfaceHeight > 0) surfaceHeight else screenH
+
             activeBitmap = repository.getImage(
                 isDark = isDark,
                 targetWidth = targetWidth,
                 targetHeight = targetHeight,
             )
             activeModeIsDark = isDark
-            loadedAssetVersion = version
-
-            if (previousBitmap != null && previousBitmap != activeBitmap && !previousBitmap.isRecycled) {
-                previousBitmap.recycle()
-            }
+            loadedFileStamp = fileStamp
         }
 
-        private fun releaseActiveBitmap() {
+        private fun releaseBitmapOnly() {
             val bitmap = activeBitmap
             activeBitmap = null
             activeModeIsDark = null
-            loadedAssetVersion = -1L
-            lastDrawnModeIsDark = null
-            lastDrawnAssetVersion = -1L
-            currentColors = null
-            currentColorsModeIsDark = null
-            currentColorsAssetVersion = -1L
+            loadedFileStamp = -1L
             if (bitmap != null && !bitmap.isRecycled) {
                 bitmap.recycle()
             }
+        }
+
+        private fun releaseAllState() {
+            releaseBitmapOnly()
+            lastDrawnModeIsDark = null
+            lastDrawnFileStamp = -1L
+            currentColors = null
+            currentColorsModeIsDark = null
+            currentColorsFileStamp = -1L
+        }
+
+        private fun registerReloadReceiver() {
+            if (receiverRegistered) return
+            ContextCompat.registerReceiver(
+                this@DayfallWallpaperService,
+                reloadReceiver,
+                IntentFilter(WallpaperRepository.ACTION_WALLPAPER_UPDATED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            receiverRegistered = true
+        }
+
+        private fun unregisterReloadReceiver() {
+            if (!receiverRegistered) return
+            try {
+                this@DayfallWallpaperService.unregisterReceiver(reloadReceiver)
+            } catch (_: IllegalArgumentException) {
+                // Already unregistered.
+            }
+            receiverRegistered = false
         }
 
         private fun drawCurrentFrame(holder: SurfaceHolder) {
@@ -337,7 +370,7 @@ class DayfallWallpaperService : WallpaperService() {
     }
 
     companion object {
-        private const val TAG = "DayfallWallpaper"
+        private const val TAG = "Dayfall"
 
         fun isNightMode(configuration: Configuration): Boolean {
             return (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
