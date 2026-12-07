@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -51,6 +52,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.samfoundsus.dayfall.imagegen.NormalizedCropRect
 import kotlin.math.max
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,10 +68,12 @@ fun CropScreen(
     }
 
     val bitmap = session.bitmap
-    var frameSize by remember(bitmap) { mutableStateOf(IntSize.Zero) }
-    var zoom by remember(bitmap) { mutableFloatStateOf(1f) }
-    var offsetX by remember(bitmap) { mutableFloatStateOf(0f) }
-    var offsetY by remember(bitmap) { mutableFloatStateOf(0f) }
+    val initialCrop = session.initialCrop
+    var frameSize by remember(bitmap, initialCrop) { mutableStateOf(IntSize.Zero) }
+    var initializedTransform by remember(bitmap, initialCrop) { mutableStateOf(false) }
+    var zoom by remember(bitmap, initialCrop) { mutableFloatStateOf(1f) }
+    var offsetX by remember(bitmap, initialCrop) { mutableFloatStateOf(0f) }
+    var offsetY by remember(bitmap, initialCrop) { mutableFloatStateOf(0f) }
 
     val drawMatrix = remember { Matrix() }
     val drawPaint = remember {
@@ -83,13 +87,8 @@ fun CropScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    val titleRes = when {
-                        session.isAutoSource -> R.string.crop_title_source
-                        session.isDark -> R.string.crop_title_dark
-                        else -> R.string.crop_title_light
-                    }
                     Text(
-                        text = stringResource(titleRes),
+                        text = stringResource(session.titleRes),
                         style = MaterialTheme.typography.headlineSmall,
                     )
                 },
@@ -165,7 +164,7 @@ fun CropScreen(
             }
         },
     ) { innerPadding ->
-        androidx.compose.foundation.layout.BoxWithConstraints(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -196,19 +195,33 @@ fun CropScreen(
                     )
                     .onSizeChanged { newSize ->
                         frameSize = newSize
-                        val clamped = clampCropOffset(
-                            bitmapWidth = bitmap.width,
-                            bitmapHeight = bitmap.height,
-                            frameWidth = newSize.width,
-                            frameHeight = newSize.height,
-                            zoom = zoom,
-                            offsetX = offsetX,
-                            offsetY = offsetY,
-                        )
-                        offsetX = clamped.first
-                        offsetY = clamped.second
+                        if (!initializedTransform && newSize.width > 0 && newSize.height > 0) {
+                            val initial = computeInitialCropTransform(
+                                bitmapWidth = bitmap.width,
+                                bitmapHeight = bitmap.height,
+                                frameWidth = newSize.width,
+                                frameHeight = newSize.height,
+                                initialCrop = initialCrop,
+                            )
+                            zoom = initial.zoom
+                            offsetX = initial.offsetX
+                            offsetY = initial.offsetY
+                            initializedTransform = true
+                        } else {
+                            val clamped = clampCropOffset(
+                                bitmapWidth = bitmap.width,
+                                bitmapHeight = bitmap.height,
+                                frameWidth = newSize.width,
+                                frameHeight = newSize.height,
+                                zoom = zoom,
+                                offsetX = offsetX,
+                                offsetY = offsetY,
+                            )
+                            offsetX = clamped.first
+                            offsetY = clamped.second
+                        }
                     }
-                    .pointerInput(bitmap) {
+                    .pointerInput(bitmap, initialCrop) {
                         detectTransformGestures { centroid, pan, gestureZoom, _ ->
                             val fw = frameSize.width.toFloat()
                             val fh = frameSize.height.toFloat()
@@ -270,6 +283,51 @@ fun CropScreen(
 
 private const val MIN_ZOOM = 1f
 private const val MAX_ZOOM = 5f
+
+internal data class CropTransform(
+    val zoom: Float,
+    val offsetX: Float,
+    val offsetY: Float,
+)
+
+internal fun computeInitialCropTransform(
+    bitmapWidth: Int,
+    bitmapHeight: Int,
+    frameWidth: Int,
+    frameHeight: Int,
+    initialCrop: NormalizedCropRect,
+): CropTransform {
+    if (bitmapWidth <= 0 || bitmapHeight <= 0 || frameWidth <= 0 || frameHeight <= 0) {
+        return CropTransform(zoom = 1f, offsetX = 0f, offsetY = 0f)
+    }
+    val bmpW = bitmapWidth.toFloat()
+    val bmpH = bitmapHeight.toFloat()
+    val fw = frameWidth.toFloat()
+    val fh = frameHeight.toFloat()
+
+    val safe = initialCrop.clamped()
+    val cropW = ((safe.right - safe.left) * bmpW).coerceAtLeast(1f)
+    val cropH = ((safe.bottom - safe.top) * bmpH).coerceAtLeast(1f)
+    val baseScale = computeBaseFillScale(bmpW, bmpH, fw, fh)
+    val desiredScale = max(fw / cropW, fh / cropH)
+    val zoom = (desiredScale / baseScale).coerceIn(MIN_ZOOM, MAX_ZOOM)
+    val actualScale = baseScale * zoom
+
+    val centerX = (safe.left + safe.right) * 0.5f * bmpW
+    val centerY = (safe.top + safe.bottom) * 0.5f * bmpH
+    val rawOffsetX = (bmpW * 0.5f - centerX) * actualScale
+    val rawOffsetY = (bmpH * 0.5f - centerY) * actualScale
+    val (clampedX, clampedY) = clampCropOffset(
+        bitmapWidth = bitmapWidth,
+        bitmapHeight = bitmapHeight,
+        frameWidth = frameWidth,
+        frameHeight = frameHeight,
+        zoom = zoom,
+        offsetX = rawOffsetX,
+        offsetY = rawOffsetY,
+    )
+    return CropTransform(zoom = zoom, offsetX = clampedX, offsetY = clampedY)
+}
 
 internal fun computeBaseFillScale(
     bitmapWidth: Float,

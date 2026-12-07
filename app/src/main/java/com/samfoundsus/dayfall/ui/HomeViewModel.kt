@@ -11,11 +11,17 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.samfoundsus.dayfall.data.AutoStyle
 import com.samfoundsus.dayfall.data.DayfallPreferences
+import com.samfoundsus.dayfall.data.DiscardUndoBackup
+import com.samfoundsus.dayfall.data.DraftRepository
+import com.samfoundsus.dayfall.data.DraftState
 import com.samfoundsus.dayfall.data.ImageLoadFailureReason
 import com.samfoundsus.dayfall.data.ImageLoadResult
+import com.samfoundsus.dayfall.data.SlotDraft
+import com.samfoundsus.dayfall.data.SlotOrigin
 import com.samfoundsus.dayfall.data.WallpaperMode
-import com.samfoundsus.dayfall.data.WallpaperRepository
-import com.samfoundsus.dayfall.imagegen.OklabRemapper
+import com.samfoundsus.dayfall.imagegen.NormalizedCropRect
+import com.samfoundsus.dayfall.imagegen.SlotRenderParams
+import com.samfoundsus.dayfall.imagegen.WallpaperPipeline
 import com.samfoundsus.dayfall.service.DayfallWallpaperService
 import com.samfoundsus.dayfall.update.ReleaseInfo
 import com.samfoundsus.dayfall.update.UpdateCheckResult
@@ -32,11 +38,40 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+enum class EditorTool {
+    BLUR,
+    POSITION,
+    REPLACE,
+}
+
+sealed interface CropTarget {
+    val isDark: Boolean
+
+    data class DirectReplace(override val isDark: Boolean) : CropTarget
+    data class EditorPosition(override val isDark: Boolean) : CropTarget
+    data class EditorReplace(override val isDark: Boolean) : CropTarget
+}
 
 data class CropSession(
-    val isDark: Boolean,
-    val isAutoSource: Boolean,
+    val target: CropTarget,
+    val titleRes: Int,
     val bitmap: Bitmap,
+    val initialCrop: NormalizedCropRect = NormalizedCropRect(),
+    val ownsBitmap: Boolean = true,
+    val isSaving: Boolean = false,
+)
+
+data class EditorSession(
+    val isDark: Boolean,
+    val workingSlot: SlotDraft,
+    val sourcePreview: Bitmap?,
+    val renderedPreview: Bitmap?,
+    val selectedTool: EditorTool? = EditorTool.BLUR,
+    val pendingReplacementBitmap: Bitmap? = null,
+    val pendingReplacementBecomesAutoSource: Boolean = false,
     val isSaving: Boolean = false,
 )
 
@@ -49,60 +84,50 @@ sealed interface UpdateUiState {
 }
 
 data class HomeUiState(
-    val mode: WallpaperMode = WallpaperMode.TWO_IMAGES,
+    val draft: DraftState = DraftState(),
     val isSystemDarkMode: Boolean = false,
     val isDayfallActive: Boolean = false,
+    val hasDraftAutoSource: Boolean = false,
     val lightPreview: Bitmap? = null,
     val darkPreview: Bitmap? = null,
-    val hasCustomLight: Boolean = false,
-    val hasCustomDark: Boolean = false,
-    val hasAutoSource: Boolean = false,
-    val autoSourceIsDark: Boolean = false,
-    val autoStyle: AutoStyle = AutoStyle.SOFT,
-    val autoStrength: Int = DayfallPreferences.DEFAULT_AUTO_STRENGTH,
-    val isRegeneratingAuto: Boolean = false,
+    val isApplying: Boolean = false,
+    val editorSession: EditorSession? = null,
     val cropSession: CropSession? = null,
     val updateState: UpdateUiState = UpdateUiState.Idle,
 )
 
 /**
- * State holder for Home, Crop, and Settings screens.
- * Holds only small thumbnails (<= 512 px) and, while in one-image mode, a single ~360 px source
- * preview copy for live slider adjustments.
+ * State holder for Home, SlotEditor, Crop, and Settings screens.
+ *
+ * All editing operations mutate only the persisted DRAFT state and render lightweight (~360 px)
+ * previews on [Dispatchers.Default]. Live wallpaper files and `:wallpaper` broadcasts are
+ * touched exclusively when the user taps Apply or Set wallpaper.
  *
  * TODO(Phase 5): Expose manual accent color override state.
  * TODO(Phase 6): Expose saved wallpaper pairs library.
  */
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = WallpaperRepository(application.applicationContext)
-    private val preferences = DayfallPreferences(application.applicationContext)
+    private val draftRepo = DraftRepository(application.applicationContext)
+    private val preferences: DayfallPreferences = draftRepo.preferences
 
-    private val _uiState = MutableStateFlow(
-        readSystemStatus(
-            HomeUiState(
-                mode = preferences.wallpaperMode,
-                autoSourceIsDark = preferences.autoSourceIsDark,
-                autoStyle = preferences.autoStyle,
-                autoStrength = preferences.autoStrength,
-            )
-        )
-    )
+    private val _uiState = MutableStateFlow(readSystemStatus(HomeUiState()))
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private val _snackbarMessages = MutableSharedFlow<Int>(extraBufferCapacity = 2)
     val snackbarMessages: SharedFlow<Int> = _snackbarMessages.asSharedFlow()
 
+    private val _discardUndoEvents = MutableSharedFlow<DiscardUndoBackup>(extraBufferCapacity = 1)
+    val discardUndoEvents: SharedFlow<DiscardUndoBackup> = _discardUndoEvents.asSharedFlow()
+
     private val _updateSnackbarEvents = MutableSharedFlow<ReleaseInfo>(extraBufferCapacity = 1)
     val updateSnackbarEvents: SharedFlow<ReleaseInfo> = _updateSnackbarEvents.asSharedFlow()
 
-    private var autoSourcePreview: Bitmap? = null
-    private var livePreviewJob: Job? = null
-    private var fullResRenderJob: Job? = null
-    private var pendingFullResRender: Boolean = false
+    private var autoPreviewJob: Job? = null
+    private var editorBlurJob: Job? = null
 
     init {
-        loadThumbnailsAndAutoPreview()
+        initializeDraftAndPreviews()
         runAutomaticUpdateCheckIfDue()
     }
 
@@ -110,49 +135,51 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { current -> readSystemStatus(current) }
     }
 
-    fun onModeSelected(mode: WallpaperMode) {
-        if (_uiState.value.mode == mode) return
-        preferences.wallpaperMode = mode
-        _uiState.update { it.copy(mode = mode) }
+    // region Home screen draft mutations (never touch live files)
 
-        if (mode == WallpaperMode.ONE_IMAGE) {
-            viewModelScope.launch {
-                val (hasSource, previewCopy) = withContext(Dispatchers.IO) {
-                    val exists = repository.hasAutoSource()
-                    val copy = if (exists) repository.loadAutoSourcePreviewCopy() else null
-                    exists to copy
-                }
-                replaceAutoSourcePreview(previewCopy)
-                _uiState.update { it.copy(hasAutoSource = hasSource) }
+    fun onModeSelected(mode: WallpaperMode) {
+        val currentDraft = _uiState.value.draft
+        if (currentDraft.mode == mode) return
+
+        autoPreviewJob?.cancel()
+        viewModelScope.launch {
+            val hasAuto = withContext(Dispatchers.IO) { draftRepo.hasDraftAutoSource() }
+            val updated = currentDraft.copy(
+                mode = mode,
+                draftRevision = currentDraft.draftRevision + 1L,
+            )
+            withContext(Dispatchers.IO) {
+                draftRepo.persistDraft(updated)
             }
-        } else {
-            livePreviewJob?.cancel()
-            replaceAutoSourcePreview(null)
+            _uiState.update { it.copy(draft = updated, hasDraftAutoSource = hasAuto) }
+            rerenderBothHomePreviews(updated)
         }
     }
 
-    fun onImagePicked(isDark: Boolean, uri: Uri) {
-        val isAutoMode = _uiState.value.mode == WallpaperMode.ONE_IMAGE
+    fun onDirectReplaceImagePicked(isDark: Boolean, uri: Uri) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                repository.decodeUriForCrop(uri)
+                draftRepo.decodeUriForCrop(uri)
             }
             when (result) {
                 is ImageLoadResult.Success -> {
-                    val previousCropBitmap = _uiState.value.cropSession?.bitmap
-                    _uiState.update { state ->
-                        state.copy(
-                            cropSession = CropSession(
-                                isDark = isDark,
-                                isAutoSource = isAutoMode,
-                                bitmap = result.bitmap,
-                                isSaving = false,
-                            )
+                    val state = _uiState.value
+                    val isNewAutoSource = state.draft.mode == WallpaperMode.ONE_IMAGE &&
+                        (!state.hasDraftAutoSource || state.draft.slotFor(isDark).origin == SlotOrigin.SOURCE)
+                    val titleRes = when {
+                        isNewAutoSource -> R.string.crop_title_source
+                        isDark -> R.string.crop_title_dark
+                        else -> R.string.crop_title_light
+                    }
+                    openCropSession(
+                        CropSession(
+                            target = CropTarget.DirectReplace(isDark),
+                            titleRes = titleRes,
+                            bitmap = result.bitmap,
+                            initialCrop = NormalizedCropRect(),
+                            ownsBitmap = true,
                         )
-                    }
-                    if (previousCropBitmap != null && previousCropBitmap != result.bitmap) {
-                        scheduleBitmapRecycle(previousCropBitmap)
-                    }
+                    )
                 }
                 is ImageLoadResult.Failure -> {
                     _snackbarMessages.tryEmit(mapFailureToMessageRes(result.reason))
@@ -161,194 +188,678 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onCropCancel() {
-        val bitmapToRelease = _uiState.value.cropSession?.bitmap
-        _uiState.update { state -> state.copy(cropSession = null) }
-        scheduleBitmapRecycle(bitmapToRelease)
-    }
+    fun onRegenerateAutomatically(isDark: Boolean) {
+        val state = _uiState.value
+        val draft = state.draft
+        if (draft.mode != WallpaperMode.ONE_IMAGE || !state.hasDraftAutoSource) return
 
-    fun onCropDone(sourceCropRect: RectF) {
-        val session = _uiState.value.cropSession ?: return
-        if (session.isSaving) return
-
-        _uiState.update { state ->
-            state.copy(cropSession = session.copy(isSaving = true))
-        }
+        val oppositeSlot = draft.slotFor(!isDark)
+        val restoredSlot = SlotDraft(
+            origin = SlotOrigin.AUTO,
+            crop = oppositeSlot.crop,
+            blur = 0,
+        )
+        val updated = draft.withSlot(isDark, restoredSlot, incrementRevision = true)
 
         viewModelScope.launch {
-            if (session.isAutoSource) {
-                val currentStyle = _uiState.value.autoStyle
-                val currentStrength = _uiState.value.autoStrength
-                val saveResult = withContext(Dispatchers.Default) {
-                    repository.saveAutoSourceWallpaper(
-                        sourceBitmap = session.bitmap,
-                        sourceCropRect = sourceCropRect,
-                        style = currentStyle,
-                        strength = currentStrength,
-                    )
-                }
-
-                if (saveResult.success) {
-                    preferences.autoSourceIsDark = saveResult.sourceIsDark
-                    pendingFullResRender = false
-                    val loaded = withContext(Dispatchers.IO) {
-                        AutoReloadBundle(
-                            lightThumb = repository.getThumbnail(isDark = false),
-                            darkThumb = repository.getThumbnail(isDark = true),
-                            sourcePreview = repository.loadAutoSourcePreviewCopy(),
-                        )
-                    }
-                    replaceAutoSourcePreview(loaded.sourcePreview)
-                    _uiState.update { state ->
-                        state.copy(
-                            lightPreview = loaded.lightThumb,
-                            darkPreview = loaded.darkThumb,
-                            hasCustomLight = true,
-                            hasCustomDark = true,
-                            hasAutoSource = true,
-                            autoSourceIsDark = saveResult.sourceIsDark,
-                            cropSession = null,
-                        )
-                    }
-                } else {
-                    _uiState.update { state -> state.copy(cropSession = null) }
-                    _snackbarMessages.tryEmit(R.string.error_image_read)
-                }
-            } else {
-                val saved = withContext(Dispatchers.IO) {
-                    repository.saveCroppedWallpaper(
-                        isDark = session.isDark,
-                        sourceBitmap = session.bitmap,
-                        sourceCropRect = sourceCropRect,
-                    )
-                }
-
-                if (saved) {
-                    val updatedThumb = withContext(Dispatchers.IO) {
-                        repository.getThumbnail(isDark = session.isDark)
-                    }
-                    _uiState.update { state ->
-                        if (session.isDark) {
-                            state.copy(
-                                darkPreview = updatedThumb,
-                                hasCustomDark = repository.hasCustomWallpaper(isDark = true),
-                                cropSession = null,
-                            )
-                        } else {
-                            state.copy(
-                                lightPreview = updatedThumb,
-                                hasCustomLight = repository.hasCustomWallpaper(isDark = false),
-                                cropSession = null,
-                            )
-                        }
-                    }
-                } else {
-                    _uiState.update { state -> state.copy(cropSession = null) }
-                    _snackbarMessages.tryEmit(R.string.error_image_read)
-                }
+            withContext(Dispatchers.IO) {
+                draftRepo.deleteDraftSlotSource(isDark)
+                draftRepo.persistDraft(updated)
             }
-
-            scheduleBitmapRecycle(session.bitmap)
-        }
-    }
-
-    fun onAutoStyleSelected(style: AutoStyle) {
-        if (_uiState.value.autoStyle == style) return
-        preferences.autoStyle = style
-        _uiState.update { it.copy(autoStyle = style) }
-
-        if (_uiState.value.hasAutoSource) {
-            triggerLivePreviewRemap(style, _uiState.value.autoStrength)
-            commitFullResAutoGeneration(style, _uiState.value.autoStrength)
-        }
-    }
-
-    fun onAutoStrengthChanged(strength: Int) {
-        val clamped = strength.coerceIn(0, 100)
-        if (_uiState.value.autoStrength == clamped) return
-        _uiState.update { it.copy(autoStrength = clamped) }
-
-        if (_uiState.value.hasAutoSource) {
-            pendingFullResRender = true
-            triggerLivePreviewRemap(_uiState.value.autoStyle, clamped)
-        }
-    }
-
-    fun onAutoStrengthChangeFinished() {
-        val state = _uiState.value
-        preferences.autoStrength = state.autoStrength
-        if (state.hasAutoSource) {
-            commitFullResAutoGeneration(state.autoStyle, state.autoStrength)
-        }
-    }
-
-    /**
-     * Ensures any pending slider adjustment is rendered at full resolution and saved before
-     * launching the system live wallpaper preview.
-     */
-    fun flushPendingAutoRenderThen(onReady: () -> Unit) {
-        val state = _uiState.value
-        if (state.mode == WallpaperMode.ONE_IMAGE && state.hasAutoSource && pendingFullResRender) {
-            preferences.autoStrength = state.autoStrength
-            viewModelScope.launch {
-                val job = commitFullResAutoGeneration(state.autoStyle, state.autoStrength)
-                job?.join()
-                onReady()
-            }
-        } else {
-            onReady()
+            _uiState.update { it.copy(draft = updated) }
+            rerenderSingleHomePreview(updated, isDark)
         }
     }
 
     fun onResetWallpaper(isDark: Boolean) {
-        if (_uiState.value.mode == WallpaperMode.ONE_IMAGE) {
-            livePreviewJob?.cancel()
-            fullResRenderJob?.cancel()
-            pendingFullResRender = false
-            viewModelScope.launch {
+        val currentDraft = _uiState.value.draft
+        autoPreviewJob?.cancel()
+
+        viewModelScope.launch {
+            val updated = if (currentDraft.mode == WallpaperMode.ONE_IMAGE) {
                 withContext(Dispatchers.IO) {
-                    repository.resetAllWallpapers()
+                    draftRepo.deleteAllDraftSources()
                 }
-                replaceAutoSourcePreview(null)
-                val (lightThumb, darkThumb) = withContext(Dispatchers.IO) {
-                    repository.getThumbnail(isDark = false) to repository.getThumbnail(isDark = true)
+                currentDraft.copy(
+                    lightSlot = SlotDraft(),
+                    darkSlot = SlotDraft(),
+                    draftRevision = currentDraft.draftRevision + 1L,
+                )
+            } else {
+                withContext(Dispatchers.IO) {
+                    draftRepo.deleteDraftSlotSource(isDark)
                 }
-                _uiState.update { state ->
-                    state.copy(
-                        lightPreview = lightThumb,
-                        darkPreview = darkThumb,
-                        hasCustomLight = false,
-                        hasCustomDark = false,
-                        hasAutoSource = false,
-                        isRegeneratingAuto = false,
-                    )
-                }
+                currentDraft.withSlot(isDark, SlotDraft(), incrementRevision = true)
             }
-            return
+
+            withContext(Dispatchers.IO) {
+                draftRepo.persistDraft(updated)
+            }
+            val hasAuto = withContext(Dispatchers.IO) { draftRepo.hasDraftAutoSource() }
+            _uiState.update { it.copy(draft = updated, hasDraftAutoSource = hasAuto) }
+
+            if (currentDraft.mode == WallpaperMode.ONE_IMAGE) {
+                rerenderBothHomePreviews(updated)
+            } else {
+                rerenderSingleHomePreview(updated, isDark)
+            }
         }
+    }
+
+    fun onAutoStyleSelected(style: AutoStyle) {
+        val currentDraft = _uiState.value.draft
+        if (currentDraft.autoStyle == style) return
+
+        val updated = currentDraft.copy(
+            autoStyle = style,
+            draftRevision = currentDraft.draftRevision + 1L,
+        )
+        _uiState.update { it.copy(draft = updated) }
 
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                repository.resetWallpaper(isDark)
+                draftRepo.persistDraft(updated)
             }
-            val restoredThumb = withContext(Dispatchers.IO) {
-                repository.getThumbnail(isDark = isDark)
+        }
+        scheduleAutoSlotPreviewRender(updated, debounceMs = 0L)
+    }
+
+    fun onAutoStrengthChanged(strength: Int) {
+        val clamped = strength.coerceIn(0, 100)
+        val currentDraft = _uiState.value.draft
+        if (currentDraft.autoStrength == clamped) return
+
+        val updated = currentDraft.copy(
+            autoStrength = clamped,
+            draftRevision = currentDraft.draftRevision + 1L,
+        )
+        _uiState.update { it.copy(draft = updated) }
+        scheduleAutoSlotPreviewRender(updated, debounceMs = PREVIEW_DEBOUNCE_MS)
+    }
+
+    fun onAutoStrengthChangeFinished() {
+        val currentDraft = _uiState.value.draft
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                draftRepo.persistDraft(currentDraft)
             }
-            _uiState.update { state ->
-                if (isDark) {
-                    state.copy(
-                        darkPreview = restoredThumb,
-                        hasCustomDark = repository.hasCustomWallpaper(isDark = true),
+        }
+    }
+
+    // endregion
+
+    // region Apply / Set wallpaper & Discard / Undo
+
+    fun onApplyDraft() {
+        if (_uiState.value.isApplying) return
+        val draftSnapshot = _uiState.value.draft
+        if (!draftSnapshot.hasUnappliedChanges) return
+
+        _uiState.update { it.copy(isApplying = true) }
+        viewModelScope.launch {
+            val applied = withContext(Dispatchers.Default) {
+                draftRepo.applyDraftToLive(draftSnapshot)
+            }
+            if (applied != null) {
+                _uiState.update { state ->
+                    // Preserve any newer revision if user somehow raced, otherwise sync cleanly.
+                    val syncedDraft = if (state.draft.draftRevision == applied.draftRevision) {
+                        applied
+                    } else {
+                        state.draft.copy(appliedRevision = applied.appliedRevision)
+                    }
+                    state.copy(draft = syncedDraft, isApplying = false)
+                }
+                _snackbarMessages.tryEmit(R.string.snackbar_wallpaper_updated)
+            } else {
+                _uiState.update { it.copy(isApplying = false) }
+                _snackbarMessages.tryEmit(R.string.error_apply_failed)
+            }
+        }
+    }
+
+    fun onSetWallpaperRequested(onReadyToLaunchPicker: () -> Unit) {
+        if (_uiState.value.isApplying) return
+        val draftSnapshot = _uiState.value.draft
+
+        if (!draftSnapshot.hasUnappliedChanges) {
+            onReadyToLaunchPicker()
+            return
+        }
+
+        _uiState.update { it.copy(isApplying = true) }
+        viewModelScope.launch {
+            val applied = withContext(Dispatchers.Default) {
+                draftRepo.applyDraftToLive(draftSnapshot)
+            }
+            if (applied != null) {
+                _uiState.update { state ->
+                    state.copy(draft = applied, isApplying = false)
+                }
+                onReadyToLaunchPicker()
+            } else {
+                _uiState.update { it.copy(isApplying = false) }
+                _snackbarMessages.tryEmit(R.string.error_apply_failed)
+            }
+        }
+    }
+
+    fun onDiscardDraft() {
+        val state = _uiState.value
+        if (state.isApplying || !state.draft.hasUnappliedChanges) return
+        autoPreviewJob?.cancel()
+
+        viewModelScope.launch {
+            val (restoredDraft, backup) = withContext(Dispatchers.IO) {
+                draftRepo.discardDraftToApplied(state.draft)
+            }
+            val hasAuto = withContext(Dispatchers.IO) { draftRepo.hasDraftAutoSource() }
+            _uiState.update { it.copy(draft = restoredDraft, hasDraftAutoSource = hasAuto) }
+            rerenderBothHomePreviews(restoredDraft)
+            _discardUndoEvents.tryEmit(backup)
+        }
+    }
+
+    fun onUndoDiscard(backup: DiscardUndoBackup) {
+        autoPreviewJob?.cancel()
+        viewModelScope.launch {
+            val restoredDraft = withContext(Dispatchers.IO) {
+                draftRepo.undoDiscard(backup)
+            }
+            val hasAuto = withContext(Dispatchers.IO) { draftRepo.hasDraftAutoSource() }
+            _uiState.update { it.copy(draft = restoredDraft, hasDraftAutoSource = hasAuto) }
+            rerenderBothHomePreviews(restoredDraft)
+        }
+    }
+
+    fun onDiscardUndoDismissed() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                draftRepo.clearUndoBackup()
+            }
+        }
+    }
+
+    // endregion
+
+    // region Slot Editor (Phase 4)
+
+    fun onOpenEditor(isDark: Boolean) {
+        val draft = _uiState.value.draft
+        val slot = draft.slotFor(isDark)
+        editorBlurJob?.cancel()
+
+        val initialPreview = if (isDark) _uiState.value.darkPreview else _uiState.value.lightPreview
+        _uiState.update {
+            it.copy(
+                editorSession = EditorSession(
+                    isDark = isDark,
+                    workingSlot = slot,
+                    sourcePreview = null,
+                    renderedPreview = initialPreview,
+                    selectedTool = EditorTool.BLUR,
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            val (sourceCopy, rendered) = withContext(Dispatchers.Default) {
+                val src = draftRepo.loadSlotSourceForPreview(draft, isDark)
+                val preview = if (src != null) {
+                    val params = draftRepo.buildSlotRenderParams(draft, isDark)
+                    WallpaperPipeline.applyPipeline(
+                        source = src,
+                        params = params,
+                        targetWidth = DraftRepository.PREVIEW_WIDTH_PX,
                     )
                 } else {
-                    state.copy(
-                        lightPreview = restoredThumb,
-                        hasCustomLight = repository.hasCustomWallpaper(isDark = false),
+                    null
+                }
+                src to preview
+            }
+
+            val activeSession = _uiState.value.editorSession
+            if (activeSession == null || activeSession.isDark != isDark) {
+                scheduleBitmapRecycle(sourceCopy)
+                scheduleBitmapRecycle(rendered)
+                return@launch
+            }
+
+            _uiState.update { state ->
+                val current = state.editorSession ?: return@update state
+                state.copy(
+                    editorSession = current.copy(
+                        sourcePreview = sourceCopy,
+                        renderedPreview = rendered ?: current.renderedPreview,
                     )
+                )
+            }
+        }
+    }
+
+    fun onEditorToolSelected(tool: EditorTool) {
+        val session = _uiState.value.editorSession ?: return
+        when (tool) {
+            EditorTool.BLUR -> {
+                _uiState.update { state ->
+                    val current = state.editorSession ?: return@update state
+                    val nextTool = if (current.selectedTool == EditorTool.BLUR) null else EditorTool.BLUR
+                    state.copy(editorSession = current.copy(selectedTool = nextTool))
+                }
+            }
+            EditorTool.POSITION -> {
+                launchEditorPositionCrop(session)
+            }
+            EditorTool.REPLACE -> {
+                // Handled by MainActivity launching Photo Picker.
+            }
+        }
+    }
+
+    fun onEditorBlurChanged(blur: Int) {
+        val clamped = blur.coerceIn(0, 100)
+        val session = _uiState.value.editorSession ?: return
+        if (session.workingSlot.blur == clamped) return
+
+        val updatedSlot = session.workingSlot.copy(blur = clamped)
+        _uiState.update { state ->
+            val current = state.editorSession ?: return@update state
+            state.copy(editorSession = current.copy(workingSlot = updatedSlot))
+        }
+
+        scheduleEditorPreviewRender(debounceMs = PREVIEW_DEBOUNCE_MS)
+    }
+
+    fun onEditorReplaceImagePicked(uri: Uri) {
+        val session = _uiState.value.editorSession ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                draftRepo.decodeUriForCrop(uri)
+            }
+            when (result) {
+                is ImageLoadResult.Success -> {
+                    val titleRes = if (session.isDark) R.string.crop_title_dark else R.string.crop_title_light
+                    openCropSession(
+                        CropSession(
+                            target = CropTarget.EditorReplace(session.isDark),
+                            titleRes = titleRes,
+                            bitmap = result.bitmap,
+                            initialCrop = NormalizedCropRect(),
+                            ownsBitmap = true,
+                        )
+                    )
+                }
+                is ImageLoadResult.Failure -> {
+                    _snackbarMessages.tryEmit(mapFailureToMessageRes(result.reason))
                 }
             }
         }
     }
+
+    fun onEditorCancel() {
+        editorBlurJob?.cancel()
+        val session = _uiState.value.editorSession ?: return
+        _uiState.update { it.copy(editorSession = null) }
+        releaseEditorSessionBitmaps(session, homeLight = _uiState.value.lightPreview, homeDark = _uiState.value.darkPreview)
+    }
+
+    fun onEditorDone() {
+        editorBlurJob?.cancel()
+        val session = _uiState.value.editorSession ?: return
+        if (session.isSaving) return
+
+        _uiState.update { state ->
+            state.copy(editorSession = session.copy(isSaving = true))
+        }
+
+        val currentDraft = _uiState.value.draft
+        val originalSlot = currentDraft.slotFor(session.isDark)
+
+        viewModelScope.launch {
+            var shouldRerenderBoth = false
+            val updatedDraft: DraftState? = withContext(Dispatchers.IO) {
+                val pendingBitmap = session.pendingReplacementBitmap
+                if (pendingBitmap != null && !pendingBitmap.isRecycled) {
+                    if (session.pendingReplacementBecomesAutoSource) {
+                        val (saved, sourceIsDark) = draftRepo.saveDraftAutoSource(
+                            bitmap = pendingBitmap,
+                            initialCrop = session.workingSlot.crop,
+                        )
+                        if (!saved) return@withContext null
+                        shouldRerenderBoth = true
+                        val sourceSlot = SlotDraft(
+                            origin = SlotOrigin.SOURCE,
+                            crop = session.workingSlot.crop,
+                            blur = session.workingSlot.blur,
+                        )
+                        val autoSlot = SlotDraft(
+                            origin = SlotOrigin.AUTO,
+                            crop = session.workingSlot.crop,
+                            blur = 0,
+                        )
+                        currentDraft.copy(
+                            lightSlot = if (sourceIsDark) autoSlot else sourceSlot,
+                            darkSlot = if (sourceIsDark) sourceSlot else autoSlot,
+                            autoSourceIsDark = sourceIsDark,
+                            draftRevision = currentDraft.draftRevision + 1L,
+                        )
+                    } else {
+                        val saved = draftRepo.saveDraftSlotSource(session.isDark, pendingBitmap)
+                        if (!saved) return@withContext null
+                        val committedSlot = session.workingSlot.copy(origin = SlotOrigin.CUSTOM)
+                        currentDraft.withSlot(session.isDark, committedSlot, incrementRevision = true)
+                    }
+                } else {
+                    val changed = session.workingSlot != originalSlot
+                    if (!changed) {
+                        currentDraft
+                    } else {
+                        currentDraft.withSlot(session.isDark, session.workingSlot, incrementRevision = true)
+                    }
+                }
+            }
+
+            if (updatedDraft == null) {
+                _uiState.update { state ->
+                    state.copy(editorSession = session.copy(isSaving = false))
+                }
+                _snackbarMessages.tryEmit(R.string.error_image_read)
+                return@launch
+            }
+
+            val changed = updatedDraft.draftRevision != currentDraft.draftRevision
+            val hasAuto = withContext(Dispatchers.IO) {
+                if (changed) draftRepo.persistDraft(updatedDraft)
+                draftRepo.hasDraftAutoSource()
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    draft = updatedDraft,
+                    hasDraftAutoSource = hasAuto,
+                    editorSession = null,
+                )
+            }
+
+            if (changed) {
+                if (shouldRerenderBoth) {
+                    rerenderBothHomePreviews(updatedDraft)
+                } else {
+                    rerenderSingleHomePreview(updatedDraft, session.isDark)
+                }
+            }
+
+            releaseEditorSessionBitmaps(
+                session = session,
+                homeLight = _uiState.value.lightPreview,
+                homeDark = _uiState.value.darkPreview,
+            )
+        }
+    }
+
+    private fun launchEditorPositionCrop(session: EditorSession) {
+        val pending = session.pendingReplacementBitmap
+        if (pending != null && !pending.isRecycled) {
+            val titleRes = if (session.isDark) R.string.crop_title_dark else R.string.crop_title_light
+            openCropSession(
+                CropSession(
+                    target = CropTarget.EditorPosition(session.isDark),
+                    titleRes = titleRes,
+                    bitmap = pending,
+                    initialCrop = session.workingSlot.crop,
+                    ownsBitmap = false,
+                )
+            )
+            return
+        }
+
+        val draft = _uiState.value.draft
+        viewModelScope.launch {
+            val source = withContext(Dispatchers.IO) {
+                draftRepo.loadSlotSourceForPositioning(draft, session.isDark)
+            }
+            if (source == null) {
+                _snackbarMessages.tryEmit(R.string.error_image_read)
+                return@launch
+            }
+            val titleRes = if (session.isDark) R.string.crop_title_dark else R.string.crop_title_light
+            openCropSession(
+                CropSession(
+                    target = CropTarget.EditorPosition(session.isDark),
+                    titleRes = titleRes,
+                    bitmap = source,
+                    initialCrop = session.workingSlot.crop,
+                    ownsBitmap = true,
+                )
+            )
+        }
+    }
+
+    private fun scheduleEditorPreviewRender(debounceMs: Long) {
+        editorBlurJob?.cancel()
+        editorBlurJob = viewModelScope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            val state = _uiState.value
+            val session = state.editorSession ?: return@launch
+            val sourcePreview = session.sourcePreview ?: return@launch
+            if (sourcePreview.isRecycled) return@launch
+
+            val params = buildEditorRenderParams(state.draft, session)
+            val rendered = withContext(Dispatchers.Default) {
+                if (sourcePreview.isRecycled) return@withContext null
+                WallpaperPipeline.applyPipeline(
+                    source = sourcePreview,
+                    params = params,
+                    targetWidth = DraftRepository.PREVIEW_WIDTH_PX,
+                )
+            } ?: return@launch
+
+            var previousRendered: Bitmap? = null
+            _uiState.update { current ->
+                val currentEditor = current.editorSession ?: return@update current
+                if (currentEditor.isDark != session.isDark) return@update current
+                previousRendered = currentEditor.renderedPreview
+                current.copy(editorSession = currentEditor.copy(renderedPreview = rendered))
+            }
+
+            if (previousRendered != null &&
+                previousRendered != rendered &&
+                previousRendered != _uiState.value.lightPreview &&
+                previousRendered != _uiState.value.darkPreview
+            ) {
+                scheduleBitmapRecycle(previousRendered)
+            }
+        }
+    }
+
+    private fun buildEditorRenderParams(draft: DraftState, session: EditorSession): SlotRenderParams {
+        val slot = session.workingSlot
+        val shouldRemap = draft.mode == WallpaperMode.ONE_IMAGE && slot.origin == SlotOrigin.AUTO
+        return SlotRenderParams(
+            crop = slot.crop,
+            applyOklabRemap = shouldRemap,
+            remapToDark = session.isDark,
+            remapFlip = (draft.autoStyle == AutoStyle.FLIP),
+            remapStrength = draft.autoStrength.toFloat(),
+            blur = slot.blur.toFloat(),
+        )
+    }
+
+    // endregion
+
+    // region Crop flow (shared by Home direct replace, Editor position, Editor replace)
+
+    fun onCropCancel() {
+        val session = _uiState.value.cropSession ?: return
+        _uiState.update { it.copy(cropSession = null) }
+        if (session.ownsBitmap) {
+            scheduleBitmapRecycle(session.bitmap)
+        }
+    }
+
+    fun onCropDone(sourceCropRect: RectF) {
+        val cropSession = _uiState.value.cropSession ?: return
+        if (cropSession.isSaving) return
+
+        val normalizedCrop = NormalizedCropRect.fromPixelRect(
+            pixelRect = sourceCropRect,
+            sourceWidth = cropSession.bitmap.width,
+            sourceHeight = cropSession.bitmap.height,
+        )
+
+        when (val target = cropSession.target) {
+            is CropTarget.EditorPosition -> {
+                _uiState.update { state ->
+                    val editor = state.editorSession
+                    val updatedEditor = editor?.copy(
+                        workingSlot = editor.workingSlot.copy(crop = normalizedCrop),
+                    )
+                    state.copy(
+                        cropSession = null,
+                        editorSession = updatedEditor,
+                    )
+                }
+                if (cropSession.ownsBitmap) {
+                    scheduleBitmapRecycle(cropSession.bitmap)
+                }
+                scheduleEditorPreviewRender(debounceMs = 0L)
+            }
+
+            is CropTarget.EditorReplace -> {
+                val state = _uiState.value
+                val editor = state.editorSession
+                if (editor == null) {
+                    onCropCancel()
+                    return
+                }
+                val originalOrigin = state.draft.slotFor(target.isDark).origin
+                val becomesAutoSource = state.draft.mode == WallpaperMode.ONE_IMAGE &&
+                    (!state.hasDraftAutoSource || originalOrigin == SlotOrigin.SOURCE)
+                val newOrigin = if (becomesAutoSource) SlotOrigin.SOURCE else SlotOrigin.CUSTOM
+
+                viewModelScope.launch {
+                    val newSourcePreview = withContext(Dispatchers.Default) {
+                        scaleBitmapToMaxDim(
+                            cropSession.bitmap,
+                            DraftRepository.PREVIEW_WIDTH_PX * 2,
+                        )
+                    }
+                    val oldPending = editor.pendingReplacementBitmap
+                    val oldSourcePreview = editor.sourcePreview
+
+                    _uiState.update { current ->
+                        val activeEditor = current.editorSession ?: return@update current.copy(cropSession = null)
+                        current.copy(
+                            cropSession = null,
+                            editorSession = activeEditor.copy(
+                                workingSlot = activeEditor.workingSlot.copy(
+                                    origin = newOrigin,
+                                    crop = normalizedCrop,
+                                ),
+                                sourcePreview = newSourcePreview,
+                                pendingReplacementBitmap = cropSession.bitmap,
+                                pendingReplacementBecomesAutoSource = becomesAutoSource,
+                            ),
+                        )
+                    }
+                    if (oldPending != null && oldPending != cropSession.bitmap) {
+                        scheduleBitmapRecycle(oldPending)
+                    }
+                    if (oldSourcePreview != null && oldSourcePreview != newSourcePreview) {
+                        scheduleBitmapRecycle(oldSourcePreview)
+                    }
+                    scheduleEditorPreviewRender(debounceMs = 0L)
+                }
+            }
+
+            is CropTarget.DirectReplace -> {
+                _uiState.update { it.copy(cropSession = cropSession.copy(isSaving = true)) }
+                val state = _uiState.value
+                val draft = state.draft
+                val isNewAutoSource = draft.mode == WallpaperMode.ONE_IMAGE &&
+                    (!state.hasDraftAutoSource || draft.slotFor(target.isDark).origin == SlotOrigin.SOURCE)
+
+                viewModelScope.launch {
+                    var rerenderBoth = false
+                    val updatedDraft: DraftState? = withContext(Dispatchers.IO) {
+                        if (isNewAutoSource) {
+                            val (saved, sourceIsDark) = draftRepo.saveDraftAutoSource(
+                                bitmap = cropSession.bitmap,
+                                initialCrop = normalizedCrop,
+                            )
+                            if (!saved) return@withContext null
+                            rerenderBoth = true
+                            val sourceSlot = SlotDraft(
+                                origin = SlotOrigin.SOURCE,
+                                crop = normalizedCrop,
+                                blur = 0,
+                            )
+                            val autoSlot = SlotDraft(
+                                origin = SlotOrigin.AUTO,
+                                crop = normalizedCrop,
+                                blur = 0,
+                            )
+                            draft.copy(
+                                lightSlot = if (sourceIsDark) autoSlot else sourceSlot,
+                                darkSlot = if (sourceIsDark) sourceSlot else autoSlot,
+                                autoSourceIsDark = sourceIsDark,
+                                draftRevision = draft.draftRevision + 1L,
+                            )
+                        } else {
+                            val saved = draftRepo.saveDraftSlotSource(target.isDark, cropSession.bitmap)
+                            if (!saved) return@withContext null
+                            val newSlot = SlotDraft(
+                                origin = SlotOrigin.CUSTOM,
+                                crop = normalizedCrop,
+                                blur = 0,
+                            )
+                            draft.withSlot(target.isDark, newSlot, incrementRevision = true)
+                        }
+                    }
+
+                    if (updatedDraft != null) {
+                        val hasAuto = withContext(Dispatchers.IO) {
+                            draftRepo.persistDraft(updatedDraft)
+                            draftRepo.hasDraftAutoSource()
+                        }
+                        _uiState.update { current ->
+                            current.copy(
+                                draft = updatedDraft,
+                                hasDraftAutoSource = hasAuto,
+                                cropSession = null,
+                            )
+                        }
+                        if (rerenderBoth) {
+                            rerenderBothHomePreviews(updatedDraft)
+                        } else {
+                            rerenderSingleHomePreview(updatedDraft, target.isDark)
+                        }
+                    } else {
+                        _uiState.update { it.copy(cropSession = null) }
+                        _snackbarMessages.tryEmit(R.string.error_image_read)
+                    }
+
+                    if (cropSession.ownsBitmap) {
+                        scheduleBitmapRecycle(cropSession.bitmap)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun openCropSession(newSession: CropSession) {
+        val previous = _uiState.value.cropSession
+        _uiState.update { it.copy(cropSession = newSession) }
+        if (previous != null && previous.ownsBitmap && previous.bitmap != newSession.bitmap) {
+            scheduleBitmapRecycle(previous.bitmap)
+        }
+    }
+
+    // endregion
+
+    // region Updates & lifecycle
 
     fun checkForUpdatesManually() {
         if (_uiState.value.updateState is UpdateUiState.Checking) return
@@ -369,115 +880,110 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        livePreviewJob?.cancel()
-        fullResRenderJob?.cancel()
-        val cropBitmap = _uiState.value.cropSession?.bitmap
-        if (cropBitmap != null && !cropBitmap.isRecycled) {
-            cropBitmap.recycle()
+        autoPreviewJob?.cancel()
+        editorBlurJob?.cancel()
+        val crop = _uiState.value.cropSession
+        if (crop != null && crop.ownsBitmap && !crop.bitmap.isRecycled) {
+            crop.bitmap.recycle()
         }
-        replaceAutoSourcePreview(null)
+        val editor = _uiState.value.editorSession
+        if (editor != null) {
+            editor.sourcePreview?.takeIf { !it.isRecycled }?.recycle()
+            editor.pendingReplacementBitmap?.takeIf { !it.isRecycled }?.recycle()
+        }
         super.onCleared()
     }
 
-    private fun triggerLivePreviewRemap(style: AutoStyle, strength: Int) {
-        val sourcePreview = autoSourcePreview ?: return
-        if (sourcePreview.isRecycled) return
-        val sourceIsDark = _uiState.value.autoSourceIsDark
-        val generatedIsDark = !sourceIsDark
+    // endregion
 
-        livePreviewJob?.cancel()
-        livePreviewJob = viewModelScope.launch {
-            val remappedPreview = withContext(Dispatchers.Default) {
-                if (sourcePreview.isRecycled) return@withContext null
-                OklabRemapper.remapBitmap(
-                    source = sourcePreview,
-                    toDark = generatedIsDark,
-                    flip = (style == AutoStyle.FLIP),
-                    strength = strength.toFloat(),
-                )
-            } ?: return@launch
+    // region Private rendering & helpers
 
-            _uiState.update { state ->
-                if (generatedIsDark) {
-                    state.copy(darkPreview = remappedPreview)
-                } else {
-                    state.copy(lightPreview = remappedPreview)
-                }
-            }
-        }
-    }
-
-    private fun commitFullResAutoGeneration(style: AutoStyle, strength: Int): Job? {
-        val state = _uiState.value
-        if (!state.hasAutoSource) return null
-        val sourceIsDark = state.autoSourceIsDark
-        val generatedIsDark = !sourceIsDark
-
-        fullResRenderJob?.cancel()
-        pendingFullResRender = false
-        fullResRenderJob = viewModelScope.launch {
-            _uiState.update { it.copy(isRegeneratingAuto = true) }
-            val ok = withContext(Dispatchers.Default) {
-                repository.regenerateAutoCounterpart(
-                    sourceIsDark = sourceIsDark,
-                    style = style,
-                    strength = strength,
-                )
-            }
-            if (ok) {
-                val updatedThumb = withContext(Dispatchers.IO) {
-                    repository.getThumbnail(isDark = generatedIsDark)
-                }
-                _uiState.update { current ->
-                    if (generatedIsDark) {
-                        current.copy(
-                            darkPreview = updatedThumb,
-                            hasCustomDark = true,
-                            isRegeneratingAuto = false,
-                        )
-                    } else {
-                        current.copy(
-                            lightPreview = updatedThumb,
-                            hasCustomLight = true,
-                            isRegeneratingAuto = false,
-                        )
-                    }
-                }
-            } else {
-                _uiState.update { it.copy(isRegeneratingAuto = false) }
-            }
-        }
-        return fullResRenderJob
-    }
-
-    private fun loadThumbnailsAndAutoPreview() {
+    private fun initializeDraftAndPreviews() {
         viewModelScope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                val hasSource = repository.hasAutoSource()
-                val sourcePreview = if (preferences.wallpaperMode == WallpaperMode.ONE_IMAGE && hasSource) {
-                    repository.loadAutoSourcePreviewCopy()
-                } else {
-                    null
-                }
-                InitialLoadResult(
-                    light = repository.getThumbnail(isDark = false),
-                    dark = repository.getThumbnail(isDark = true),
-                    hasCustomLight = repository.hasCustomWallpaper(isDark = false),
-                    hasCustomDark = repository.hasCustomWallpaper(isDark = true),
-                    hasAutoSource = hasSource,
-                    autoSourcePreview = sourcePreview,
+            val (initialDraft, hasAuto) = withContext(Dispatchers.IO) {
+                val loaded = draftRepo.initializeAndLoadDraft()
+                loaded to draftRepo.hasDraftAutoSource()
+            }
+            _uiState.update { state ->
+                readSystemStatus(
+                    state.copy(
+                        draft = initialDraft,
+                        hasDraftAutoSource = hasAuto,
+                    )
                 )
             }
-            replaceAutoSourcePreview(loaded.autoSourcePreview)
+            rerenderBothHomePreviews(initialDraft)
+        }
+    }
+
+    private fun rerenderBothHomePreviews(draft: DraftState) {
+        viewModelScope.launch {
+            val (lightBmp, darkBmp) = withContext(Dispatchers.Default) {
+                val light = draftRepo.renderSlotPreview(draft, isDark = false)
+                val dark = draftRepo.renderSlotPreview(draft, isDark = true)
+                light to dark
+            }
             _uiState.update { state ->
                 state.copy(
-                    lightPreview = loaded.light,
-                    darkPreview = loaded.dark,
-                    hasCustomLight = loaded.hasCustomLight,
-                    hasCustomDark = loaded.hasCustomDark,
-                    hasAutoSource = loaded.hasAutoSource,
+                    lightPreview = lightBmp ?: state.lightPreview,
+                    darkPreview = darkBmp ?: state.darkPreview,
                 )
             }
+        }
+    }
+
+    private fun rerenderSingleHomePreview(draft: DraftState, isDark: Boolean) {
+        viewModelScope.launch {
+            val bmp = withContext(Dispatchers.Default) {
+                draftRepo.renderSlotPreview(draft, isDark = isDark)
+            } ?: return@launch
+            _uiState.update { state ->
+                if (isDark) state.copy(darkPreview = bmp) else state.copy(lightPreview = bmp)
+            }
+        }
+    }
+
+    private fun scheduleAutoSlotPreviewRender(draft: DraftState, debounceMs: Long) {
+        if (!draft.hasAnyAutoSlot) return
+        val autoIsDark = draft.darkSlot.origin == SlotOrigin.AUTO
+
+        autoPreviewJob?.cancel()
+        autoPreviewJob = viewModelScope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            val latestDraft = _uiState.value.draft
+            if (!latestDraft.hasAnyAutoSlot) return@launch
+            val bmp = withContext(Dispatchers.Default) {
+                draftRepo.renderSlotPreview(latestDraft, isDark = autoIsDark)
+            } ?: return@launch
+            _uiState.update { state ->
+                if (autoIsDark) state.copy(darkPreview = bmp) else state.copy(lightPreview = bmp)
+            }
+        }
+    }
+
+    private fun scaleBitmapToMaxDim(source: Bitmap, maxDim: Int): Bitmap {
+        val longSide = max(source.width, source.height)
+        if (longSide <= maxDim) {
+            return source.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        val scale = maxDim.toFloat() / longSide.toFloat()
+        val w = (source.width * scale).roundToInt().coerceAtLeast(1)
+        val h = (source.height * scale).roundToInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(source, w, h, true)
+    }
+
+    private fun releaseEditorSessionBitmaps(
+        session: EditorSession,
+        homeLight: Bitmap?,
+        homeDark: Bitmap?,
+    ) {
+        scheduleBitmapRecycle(session.sourcePreview)
+        scheduleBitmapRecycle(session.pendingReplacementBitmap)
+        val rendered = session.renderedPreview
+        if (rendered != null && rendered != homeLight && rendered != homeDark) {
+            scheduleBitmapRecycle(rendered)
         }
     }
 
@@ -497,14 +1003,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             } else if (result is UpdateCheckResult.UpToDate) {
                 _uiState.update { it.copy(updateState = UpdateUiState.UpToDate) }
             }
-        }
-    }
-
-    private fun replaceAutoSourcePreview(newBitmap: Bitmap?) {
-        val old = autoSourcePreview
-        autoSourcePreview = newBitmap
-        if (old != null && old != newBitmap && !old.isRecycled) {
-            old.recycle()
         }
     }
 
@@ -546,22 +1044,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private data class InitialLoadResult(
-        val light: Bitmap?,
-        val dark: Bitmap?,
-        val hasCustomLight: Boolean,
-        val hasCustomDark: Boolean,
-        val hasAutoSource: Boolean,
-        val autoSourcePreview: Bitmap?,
-    )
-
-    private data class AutoReloadBundle(
-        val lightThumb: Bitmap?,
-        val darkThumb: Bitmap?,
-        val sourcePreview: Bitmap?,
-    )
-
     companion object {
         private const val RECYCLE_DELAY_MS = 100L
+        private const val PREVIEW_DEBOUNCE_MS = 50L
     }
 }

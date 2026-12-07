@@ -1,6 +1,7 @@
 package com.samfoundsus.dayfall.data
 
 import android.content.Context
+import com.samfoundsus.dayfall.imagegen.NormalizedCropRect
 
 enum class WallpaperMode {
     TWO_IMAGES,
@@ -12,42 +13,67 @@ enum class AutoStyle {
     FLIP,
 }
 
+enum class SlotOrigin {
+    PLACEHOLDER,
+    CUSTOM,
+    SOURCE,
+    AUTO,
+}
+
+data class SlotDraft(
+    val origin: SlotOrigin = SlotOrigin.PLACEHOLDER,
+    val crop: NormalizedCropRect = NormalizedCropRect(),
+    val blur: Int = 0,
+) {
+    val isUneditedPlaceholder: Boolean
+        get() = origin == SlotOrigin.PLACEHOLDER && blur == 0 && isFullCrop(crop)
+
+    private fun isFullCrop(rect: NormalizedCropRect): Boolean {
+        val c = rect.clamped()
+        return c.left <= 0.0005f && c.top <= 0.0005f && c.right >= 0.9995f && c.bottom >= 0.9995f
+    }
+}
+
+data class DraftState(
+    val mode: WallpaperMode = WallpaperMode.TWO_IMAGES,
+    val lightSlot: SlotDraft = SlotDraft(),
+    val darkSlot: SlotDraft = SlotDraft(),
+    val autoSourceIsDark: Boolean = false,
+    val autoStyle: AutoStyle = AutoStyle.SOFT,
+    val autoStrength: Int = DayfallPreferences.DEFAULT_AUTO_STRENGTH,
+    val draftRevision: Long = 0L,
+    val appliedRevision: Long = 0L,
+) {
+    val hasUnappliedChanges: Boolean
+        get() = draftRevision != appliedRevision
+
+    val hasAnyAutoSlot: Boolean
+        get() = mode == WallpaperMode.ONE_IMAGE &&
+            (lightSlot.origin == SlotOrigin.AUTO || darkSlot.origin == SlotOrigin.AUTO)
+
+    fun slotFor(isDark: Boolean): SlotDraft = if (isDark) darkSlot else lightSlot
+
+    fun withSlot(isDark: Boolean, slot: SlotDraft, incrementRevision: Boolean = true): DraftState {
+        val nextRev = if (incrementRevision) draftRevision + 1L else draftRevision
+        return if (isDark) {
+            copy(darkSlot = slot, draftRevision = nextRev)
+        } else {
+            copy(lightSlot = slot, draftRevision = nextRev)
+        }
+    }
+}
+
 /**
- * Persists Dayfall's mode selection, auto-generation parameters, and update-check timestamp.
+ * Persists Dayfall's draft state, last-applied snapshot metadata, and update-check timestamp.
  */
 class DayfallPreferences(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    var wallpaperMode: WallpaperMode
-        get() = when (prefs.getString(KEY_MODE, WallpaperMode.TWO_IMAGES.name)) {
-            WallpaperMode.ONE_IMAGE.name -> WallpaperMode.ONE_IMAGE
-            else -> WallpaperMode.TWO_IMAGES
-        }
+    var isDraftInitialized: Boolean
+        get() = prefs.getBoolean(KEY_DRAFT_INITIALIZED, false)
         set(value) {
-            prefs.edit().putString(KEY_MODE, value.name).apply()
-        }
-
-    /** True if the one-image source photo was detected as dark (meaning Light is auto-generated). */
-    var autoSourceIsDark: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_SOURCE_IS_DARK, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_AUTO_SOURCE_IS_DARK, value).apply()
-        }
-
-    var autoStyle: AutoStyle
-        get() = when (prefs.getString(KEY_AUTO_STYLE, AutoStyle.SOFT.name)) {
-            AutoStyle.FLIP.name -> AutoStyle.FLIP
-            else -> AutoStyle.SOFT
-        }
-        set(value) {
-            prefs.edit().putString(KEY_AUTO_STYLE, value.name).apply()
-        }
-
-    var autoStrength: Int
-        get() = prefs.getInt(KEY_AUTO_STRENGTH, DEFAULT_AUTO_STRENGTH).coerceIn(0, 100)
-        set(value) {
-            prefs.edit().putInt(KEY_AUTO_STRENGTH, value.coerceIn(0, 100)).apply()
+            prefs.edit().putBoolean(KEY_DRAFT_INITIALIZED, value).apply()
         }
 
     var lastUpdateCheckTimestampMs: Long
@@ -61,13 +87,112 @@ class DayfallPreferences(context: Context) {
         return last == 0L || (nowMs - last) >= AUTO_UPDATE_INTERVAL_MS
     }
 
+    /** Reads legacy Phase 3 preferences during one-time migration to draft/live separation. */
+    fun readLegacyMode(): WallpaperMode {
+        return when (prefs.getString(KEY_LEGACY_MODE, WallpaperMode.TWO_IMAGES.name)) {
+            WallpaperMode.ONE_IMAGE.name -> WallpaperMode.ONE_IMAGE
+            else -> WallpaperMode.TWO_IMAGES
+        }
+    }
+
+    fun readLegacyAutoSourceIsDark(): Boolean = prefs.getBoolean(KEY_LEGACY_AUTO_SOURCE_IS_DARK, false)
+
+    fun readLegacyAutoStyle(): AutoStyle {
+        return when (prefs.getString(KEY_LEGACY_AUTO_STYLE, AutoStyle.SOFT.name)) {
+            AutoStyle.FLIP.name -> AutoStyle.FLIP
+            else -> AutoStyle.SOFT
+        }
+    }
+
+    fun readLegacyAutoStrength(): Int =
+        prefs.getInt(KEY_LEGACY_AUTO_STRENGTH, DEFAULT_AUTO_STRENGTH).coerceIn(0, 100)
+
+    fun loadDraftState(): DraftState = readState(PREFIX_DRAFT)
+
+    fun saveDraftState(state: DraftState) {
+        writeState(PREFIX_DRAFT, state)
+    }
+
+    fun loadAppliedState(): DraftState = readState(PREFIX_APPLIED)
+
+    fun saveAppliedState(state: DraftState) {
+        writeState(PREFIX_APPLIED, state)
+    }
+
+    private fun readState(prefix: String): DraftState {
+        val mode = when (prefs.getString("${prefix}mode", WallpaperMode.TWO_IMAGES.name)) {
+            WallpaperMode.ONE_IMAGE.name -> WallpaperMode.ONE_IMAGE
+            else -> WallpaperMode.TWO_IMAGES
+        }
+        val style = when (prefs.getString("${prefix}auto_style", AutoStyle.SOFT.name)) {
+            AutoStyle.FLIP.name -> AutoStyle.FLIP
+            else -> AutoStyle.SOFT
+        }
+        return DraftState(
+            mode = mode,
+            lightSlot = readSlot("${prefix}light_"),
+            darkSlot = readSlot("${prefix}dark_"),
+            autoSourceIsDark = prefs.getBoolean("${prefix}auto_source_is_dark", false),
+            autoStyle = style,
+            autoStrength = prefs.getInt("${prefix}auto_strength", DEFAULT_AUTO_STRENGTH).coerceIn(0, 100),
+            draftRevision = prefs.getLong("${prefix}draft_rev", 0L),
+            appliedRevision = prefs.getLong("${prefix}applied_rev", 0L),
+        )
+    }
+
+    private fun writeState(prefix: String, state: DraftState) {
+        prefs.edit().apply {
+            putString("${prefix}mode", state.mode.name)
+            putBoolean("${prefix}auto_source_is_dark", state.autoSourceIsDark)
+            putString("${prefix}auto_style", state.autoStyle.name)
+            putInt("${prefix}auto_strength", state.autoStrength.coerceIn(0, 100))
+            putLong("${prefix}draft_rev", state.draftRevision)
+            putLong("${prefix}applied_rev", state.appliedRevision)
+            writeSlot(this, "${prefix}light_", state.lightSlot)
+            writeSlot(this, "${prefix}dark_", state.darkSlot)
+        }.apply()
+    }
+
+    private fun readSlot(prefix: String): SlotDraft {
+        val originName = prefs.getString("${prefix}origin", SlotOrigin.PLACEHOLDER.name)
+        val origin = runCatching { SlotOrigin.valueOf(originName ?: SlotOrigin.PLACEHOLDER.name) }
+            .getOrDefault(SlotOrigin.PLACEHOLDER)
+        val crop = NormalizedCropRect(
+            left = prefs.getFloat("${prefix}crop_l", 0f),
+            top = prefs.getFloat("${prefix}crop_t", 0f),
+            right = prefs.getFloat("${prefix}crop_r", 1f),
+            bottom = prefs.getFloat("${prefix}crop_b", 1f),
+        ).clamped()
+        val blur = prefs.getInt("${prefix}blur", 0).coerceIn(0, 100)
+        return SlotDraft(origin = origin, crop = crop, blur = blur)
+    }
+
+    private fun writeSlot(
+        editor: android.content.SharedPreferences.Editor,
+        prefix: String,
+        slot: SlotDraft,
+    ) {
+        val c = slot.crop.clamped()
+        editor.putString("${prefix}origin", slot.origin.name)
+        editor.putFloat("${prefix}crop_l", c.left)
+        editor.putFloat("${prefix}crop_t", c.top)
+        editor.putFloat("${prefix}crop_r", c.right)
+        editor.putFloat("${prefix}crop_b", c.bottom)
+        editor.putInt("${prefix}blur", slot.blur.coerceIn(0, 100))
+    }
+
     companion object {
         private const val PREFS_NAME = "dayfall_prefs"
-        private const val KEY_MODE = "wallpaper_mode"
-        private const val KEY_AUTO_SOURCE_IS_DARK = "auto_source_is_dark"
-        private const val KEY_AUTO_STYLE = "auto_style"
-        private const val KEY_AUTO_STRENGTH = "auto_strength"
+        private const val KEY_DRAFT_INITIALIZED = "draft_initialized_v4"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+
+        private const val KEY_LEGACY_MODE = "wallpaper_mode"
+        private const val KEY_LEGACY_AUTO_SOURCE_IS_DARK = "auto_source_is_dark"
+        private const val KEY_LEGACY_AUTO_STYLE = "auto_style"
+        private const val KEY_LEGACY_AUTO_STRENGTH = "auto_strength"
+
+        private const val PREFIX_DRAFT = "draft_"
+        private const val PREFIX_APPLIED = "applied_"
 
         const val DEFAULT_AUTO_STRENGTH = 80
         private const val AUTO_UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L

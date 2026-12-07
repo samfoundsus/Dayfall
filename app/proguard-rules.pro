@@ -30,6 +30,12 @@
 # Keep BuildConfig fields read at runtime (VERSION_NAME, GITHUB_REPO).
 -keep class com.example.BuildConfig { *; }
 
+# Keep persisted data enums intact for SharedPreferences name/valueOf lookups.
+-keepclassmembers enum com.samfoundsus.dayfall.data.* {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
 # Keep Compose runtime internals and generated composable methods safe under R8.
 -keepclassmembers class * {
     @androidx.compose.runtime.Composable *;

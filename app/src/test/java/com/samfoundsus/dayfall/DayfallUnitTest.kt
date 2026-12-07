@@ -1,9 +1,16 @@
 package com.samfoundsus.dayfall
 
+import com.samfoundsus.dayfall.data.DraftState
+import com.samfoundsus.dayfall.data.SlotDraft
+import com.samfoundsus.dayfall.data.SlotOrigin
+import com.samfoundsus.dayfall.data.WallpaperMode
 import com.samfoundsus.dayfall.data.WallpaperRepository
+import com.samfoundsus.dayfall.imagegen.FastBlur
+import com.samfoundsus.dayfall.imagegen.NormalizedCropRect
 import com.samfoundsus.dayfall.imagegen.OklabRemapper
 import com.samfoundsus.dayfall.ui.clampCropOffset
 import com.samfoundsus.dayfall.ui.computeBaseFillScale
+import com.samfoundsus.dayfall.ui.computeInitialCropTransform
 import com.samfoundsus.dayfall.update.UpdateChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,6 +75,75 @@ class DayfallUnitTest {
         )
         assertEquals(15f, clampedX, 0.01f)
         assertEquals(0f, clampedY, 0.01f)
+    }
+
+    @Test
+    fun `computeInitialCropTransform restores zoomed crop center and scale`() {
+        val transform = computeInitialCropTransform(
+            bitmapWidth = 900,
+            bitmapHeight = 1950,
+            frameWidth = 360,
+            frameHeight = 780,
+            initialCrop = NormalizedCropRect(0.25f, 0.25f, 0.75f, 0.75f),
+        )
+        assertEquals(2f, transform.zoom, 0.01f)
+        assertEquals(0f, transform.offsetX, 0.5f)
+        assertEquals(0f, transform.offsetY, 0.5f)
+    }
+
+    @Test
+    fun `boxBlur3Pass preserves uniform solid color with edge clamping`() {
+        val solid = 0xFF4A7BC8.toInt()
+        val width = 24
+        val height = 24
+        val pixels = IntArray(width * height) { solid }
+        val blurred = FastBlur.boxBlur3Pass(pixels, width, height, radius = 4)
+        for (p in blurred) {
+            assertEquals(solid, p)
+        }
+    }
+
+    @Test
+    fun `boxBlur3Pass softens sharp high contrast edge smoothly`() {
+        val width = 32
+        val height = 16
+        val pixels = IntArray(width * height) { idx ->
+            val x = idx % width
+            if (x < width / 2) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
+        val blurred = FastBlur.boxBlur3Pass(pixels, width, height, radius = 4)
+
+        val midRow = (height / 2) * width
+        val leftFar = blurred[midRow] and 0xFF
+        val boundaryLeft = blurred[midRow + width / 2 - 1] and 0xFF
+        val boundaryRight = blurred[midRow + width / 2] and 0xFF
+        val rightFar = blurred[midRow + width - 1] and 0xFF
+
+        assertTrue("Left edge should stay dark, got $leftFar", leftFar < 20)
+        assertTrue("Boundary left should lighten, got $boundaryLeft", boundaryLeft in 40..180)
+        assertTrue("Boundary right should darken, got $boundaryRight", boundaryRight in 75..220)
+        assertTrue("Right edge should stay bright, got $rightFar", rightFar > 235)
+        assertTrue("Transition should stay monotonic", leftFar <= boundaryLeft && boundaryLeft <= boundaryRight && boundaryRight <= rightFar)
+    }
+
+    @Test
+    fun `draft state tracks unapplied revisions and auto slot presence`() {
+        val applied = DraftState(
+            mode = WallpaperMode.ONE_IMAGE,
+            lightSlot = SlotDraft(origin = SlotOrigin.SOURCE),
+            darkSlot = SlotDraft(origin = SlotOrigin.AUTO),
+            draftRevision = 3L,
+            appliedRevision = 3L,
+        )
+        assertFalse(applied.hasUnappliedChanges)
+        assertTrue(applied.hasAnyAutoSlot)
+
+        val replacedDark = applied.withSlot(
+            isDark = true,
+            slot = SlotDraft(origin = SlotOrigin.CUSTOM, blur = 35),
+        )
+        assertTrue(replacedDark.hasUnappliedChanges)
+        assertFalse(replacedDark.hasAnyAutoSlot)
     }
 
     @Test

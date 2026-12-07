@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,6 +48,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,6 +68,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.samfoundsus.dayfall.data.AutoStyle
+import com.samfoundsus.dayfall.data.DraftState
+import com.samfoundsus.dayfall.data.SlotDraft
+import com.samfoundsus.dayfall.data.SlotOrigin
 import com.samfoundsus.dayfall.data.WallpaperMode
 import com.samfoundsus.dayfall.ui.theme.DayfallTheme
 import kotlin.math.roundToInt
@@ -76,16 +81,21 @@ fun HomeScreen(
     uiState: HomeUiState,
     snackbarHostState: SnackbarHostState,
     onModeSelected: (WallpaperMode) -> Unit,
-    onPickImage: (isDark: Boolean) -> Unit,
+    onEditSlot: (isDark: Boolean) -> Unit,
+    onReplaceImage: (isDark: Boolean) -> Unit,
+    onRegenerateAutomatically: (isDark: Boolean) -> Unit,
     onResetWallpaper: (isDark: Boolean) -> Unit,
     onAutoStyleSelected: (AutoStyle) -> Unit,
     onAutoStrengthChanged: (Int) -> Unit,
     onAutoStrengthChangeFinished: () -> Unit,
+    onDiscardChanges: () -> Unit,
     onOpenSettings: () -> Unit,
+    onApplyClick: () -> Unit,
     onSetWallpaperClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val draft = uiState.draft
 
     Scaffold(
         modifier = modifier
@@ -103,6 +113,19 @@ fun HomeScreen(
                     )
                 },
                 actions = {
+                    if (draft.hasUnappliedChanges) {
+                        TextButton(
+                            onClick = onDiscardChanges,
+                            enabled = !uiState.isApplying,
+                            modifier = Modifier.testTag("discard_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_discard),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.testTag("settings_button"),
@@ -127,6 +150,9 @@ fun HomeScreen(
         bottomBar = {
             HomeBottomAction(
                 isDayfallActive = uiState.isDayfallActive,
+                hasUnappliedChanges = draft.hasUnappliedChanges,
+                isApplying = uiState.isApplying,
+                onApplyClick = onApplyClick,
                 onSetWallpaperClick = onSetWallpaperClick,
             )
         },
@@ -146,15 +172,35 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 ModeSelector(
-                    selectedMode = uiState.mode,
+                    selectedMode = draft.mode,
                     onModeSelected = onModeSelected,
                 )
 
-                val isOneImage = uiState.mode == WallpaperMode.ONE_IMAGE
-                val lightIsAuto = isOneImage && uiState.hasAutoSource && uiState.autoSourceIsDark
-                val darkIsAuto = isOneImage && uiState.hasAutoSource && !uiState.autoSourceIsDark
-                val showLightReset = if (isOneImage) uiState.hasAutoSource else uiState.hasCustomLight
-                val showDarkReset = if (isOneImage) uiState.hasAutoSource else uiState.hasCustomDark
+                val isOneImage = draft.mode == WallpaperMode.ONE_IMAGE
+                val lightSlot = draft.lightSlot
+                val darkSlot = draft.darkSlot
+
+                val lightSubLabel = when {
+                    !isOneImage -> null
+                    lightSlot.origin == SlotOrigin.AUTO -> stringResource(R.string.label_auto)
+                    lightSlot.origin == SlotOrigin.CUSTOM && uiState.hasDraftAutoSource -> {
+                        stringResource(R.string.label_custom)
+                    }
+                    else -> null
+                }
+                val darkSubLabel = when {
+                    !isOneImage -> null
+                    darkSlot.origin == SlotOrigin.AUTO -> stringResource(R.string.label_auto)
+                    darkSlot.origin == SlotOrigin.CUSTOM && uiState.hasDraftAutoSource -> {
+                        stringResource(R.string.label_custom)
+                    }
+                    else -> null
+                }
+
+                val canRegenerateLight = isOneImage && uiState.hasDraftAutoSource && lightSlot.origin == SlotOrigin.CUSTOM
+                val canRegenerateDark = isOneImage && uiState.hasDraftAutoSource && darkSlot.origin == SlotOrigin.CUSTOM
+                val canResetLight = !lightSlot.isUneditedPlaceholder || (isOneImage && uiState.hasDraftAutoSource)
+                val canResetDark = !darkSlot.isUneditedPlaceholder || (isOneImage && uiState.hasDraftAutoSource)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -163,37 +209,42 @@ fun HomeScreen(
                     WallpaperSlot(
                         bitmap = uiState.lightPreview,
                         label = stringResource(R.string.label_light_mode),
-                        subLabel = if (lightIsAuto) stringResource(R.string.label_auto) else null,
+                        subLabel = lightSubLabel,
                         contentDescription = stringResource(R.string.cd_light_wallpaper_preview),
                         isCurrentSystemTheme = !uiState.isSystemDarkMode,
-                        canReset = showLightReset,
-                        onPick = { onPickImage(false) },
+                        canRegenerateAuto = canRegenerateLight,
+                        canReset = canResetLight,
+                        onEdit = { onEditSlot(false) },
+                        onReplace = { onReplaceImage(false) },
+                        onRegenerateAuto = { onRegenerateAutomatically(false) },
                         onReset = { onResetWallpaper(false) },
                         testTag = "light_wallpaper_preview",
-                        resetTestTag = "reset_light_button",
+                        menuTestTag = "light_wallpaper_menu_button",
                         modifier = Modifier.weight(1f),
                     )
 
                     WallpaperSlot(
                         bitmap = uiState.darkPreview,
                         label = stringResource(R.string.label_dark_mode),
-                        subLabel = if (darkIsAuto) stringResource(R.string.label_auto) else null,
+                        subLabel = darkSubLabel,
                         contentDescription = stringResource(R.string.cd_dark_wallpaper_preview),
                         isCurrentSystemTheme = uiState.isSystemDarkMode,
-                        canReset = showDarkReset,
-                        onPick = { onPickImage(true) },
+                        canRegenerateAuto = canRegenerateDark,
+                        canReset = canResetDark,
+                        onEdit = { onEditSlot(true) },
+                        onReplace = { onReplaceImage(true) },
+                        onRegenerateAuto = { onRegenerateAutomatically(true) },
                         onReset = { onResetWallpaper(true) },
                         testTag = "dark_wallpaper_preview",
-                        resetTestTag = "reset_dark_button",
+                        menuTestTag = "dark_wallpaper_menu_button",
                         modifier = Modifier.weight(1f),
                     )
                 }
 
-                if (isOneImage) {
+                if (draft.hasAnyAutoSlot) {
                     AutoModeControls(
-                        style = uiState.autoStyle,
-                        strength = uiState.autoStrength,
-                        enabled = uiState.hasAutoSource,
+                        style = draft.autoStyle,
+                        strength = draft.autoStrength,
                         onStyleSelected = onAutoStyleSelected,
                         onStrengthChanged = onAutoStrengthChanged,
                         onStrengthChangeFinished = onAutoStrengthChangeFinished,
@@ -242,7 +293,6 @@ private fun ModeSelector(
 private fun AutoModeControls(
     style: AutoStyle,
     strength: Int,
-    enabled: Boolean,
     onStyleSelected: (AutoStyle) -> Unit,
     onStrengthChanged: (Int) -> Unit,
     onStrengthChangeFinished: () -> Unit,
@@ -300,7 +350,6 @@ private fun AutoModeControls(
                 onValueChange = { onStrengthChanged(it.roundToInt()) },
                 onValueChangeFinished = onStrengthChangeFinished,
                 valueRange = 0f..100f,
-                enabled = enabled,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("strength_slider"),
@@ -348,11 +397,14 @@ private fun WallpaperSlot(
     subLabel: String?,
     contentDescription: String,
     isCurrentSystemTheme: Boolean,
+    canRegenerateAuto: Boolean,
     canReset: Boolean,
-    onPick: () -> Unit,
+    onEdit: () -> Unit,
+    onReplace: () -> Unit,
+    onRegenerateAuto: () -> Unit,
     onReset: () -> Unit,
     testTag: String,
-    resetTestTag: String,
+    menuTestTag: String,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -381,12 +433,8 @@ private fun WallpaperSlot(
                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .then(outlineModifier)
                 .combinedClickable(
-                    onClick = onPick,
-                    onLongClick = {
-                        if (canReset) {
-                            menuExpanded = true
-                        }
-                    },
+                    onClick = onEdit,
+                    onLongClick = { menuExpanded = true },
                 )
                 .testTag(testTag),
         ) {
@@ -424,24 +472,92 @@ private fun WallpaperSlot(
                 }
             }
 
-            if (canReset) {
-                Box(modifier = Modifier.align(Alignment.CenterEnd)) {
-                    IconButton(
-                        onClick = { menuExpanded = true },
-                        modifier = Modifier.testTag(resetTestTag),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.MoreVert,
-                            contentDescription = stringResource(R.string.cd_wallpaper_options, label),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp),
+            Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.testTag(menuTestTag),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = stringResource(R.string.cd_wallpaper_options, label),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.action_edit),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_edit),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onEdit()
+                        },
+                    )
+
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.action_replace_image),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_replace_image),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onReplace()
+                        },
+                    )
+
+                    if (canRegenerateAuto) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.action_regenerate_auto),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_auto_awesome),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onRegenerateAuto()
+                            },
                         )
                     }
 
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                    ) {
+                    if (canReset) {
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -473,6 +589,9 @@ private fun WallpaperSlot(
 @Composable
 private fun HomeBottomAction(
     isDayfallActive: Boolean,
+    hasUnappliedChanges: Boolean,
+    isApplying: Boolean,
+    onApplyClick: () -> Unit,
     onSetWallpaperClick: () -> Unit,
 ) {
     Box(
@@ -489,32 +608,67 @@ private fun HomeBottomAction(
             .height(56.dp)
             .testTag("set_wallpaper_button")
 
-        if (isDayfallActive) {
-            FilledTonalButton(
-                onClick = {},
-                enabled = false,
-                shape = CircleShape,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                modifier = buttonModifier,
-            ) {
-                Text(
-                    text = stringResource(R.string.action_wallpaper_active),
-                    style = MaterialTheme.typography.labelLarge,
-                )
+        when {
+            !isDayfallActive -> {
+                Button(
+                    onClick = onSetWallpaperClick,
+                    enabled = !isApplying,
+                    shape = CircleShape,
+                    modifier = buttonModifier,
+                ) {
+                    if (isApplying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.action_set_wallpaper),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
             }
-        } else {
-            Button(
-                onClick = onSetWallpaperClick,
-                shape = CircleShape,
-                modifier = buttonModifier,
-            ) {
-                Text(
-                    text = stringResource(R.string.action_set_wallpaper),
-                    style = MaterialTheme.typography.labelLarge,
-                )
+
+            hasUnappliedChanges -> {
+                Button(
+                    onClick = onApplyClick,
+                    enabled = !isApplying,
+                    shape = CircleShape,
+                    modifier = buttonModifier,
+                ) {
+                    if (isApplying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.action_apply),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                FilledTonalButton(
+                    onClick = {},
+                    enabled = false,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                    modifier = buttonModifier,
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_wallpaper_active),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
     }
@@ -522,24 +676,35 @@ private fun HomeBottomAction(
 
 @Preview(showBackground = true)
 @Composable
-private fun HomeScreenOneImagePreview() {
+private fun HomeScreenDraftPreview() {
     DayfallTheme(darkTheme = false, dynamicColor = false) {
         HomeScreen(
             uiState = HomeUiState(
-                mode = WallpaperMode.ONE_IMAGE,
-                hasAutoSource = true,
-                autoSourceIsDark = false,
-                autoStyle = AutoStyle.SOFT,
-                autoStrength = 80,
+                draft = DraftState(
+                    mode = WallpaperMode.ONE_IMAGE,
+                    lightSlot = SlotDraft(origin = SlotOrigin.SOURCE),
+                    darkSlot = SlotDraft(origin = SlotOrigin.AUTO),
+                    autoSourceIsDark = false,
+                    autoStyle = AutoStyle.SOFT,
+                    autoStrength = 80,
+                    draftRevision = 2L,
+                    appliedRevision = 1L,
+                ),
+                isDayfallActive = true,
+                hasDraftAutoSource = true,
             ),
             snackbarHostState = SnackbarHostState(),
             onModeSelected = {},
-            onPickImage = {},
+            onEditSlot = {},
+            onReplaceImage = {},
+            onRegenerateAutomatically = {},
             onResetWallpaper = {},
             onAutoStyleSelected = {},
             onAutoStrengthChanged = {},
             onAutoStrengthChangeFinished = {},
+            onDiscardChanges = {},
             onOpenSettings = {},
+            onApplyClick = {},
             onSetWallpaperClick = {},
         )
     }
