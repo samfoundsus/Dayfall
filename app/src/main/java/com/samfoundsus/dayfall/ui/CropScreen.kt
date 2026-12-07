@@ -83,10 +83,13 @@ fun CropScreen(
         topBar = {
             TopAppBar(
                 title = {
+                    val titleRes = when {
+                        session.isAutoSource -> R.string.crop_title_source
+                        session.isDark -> R.string.crop_title_dark
+                        else -> R.string.crop_title_light
+                    }
                     Text(
-                        text = stringResource(
-                            if (session.isDark) R.string.crop_title_dark else R.string.crop_title_light
-                        ),
+                        text = stringResource(titleRes),
                         style = MaterialTheme.typography.headlineSmall,
                     )
                 },

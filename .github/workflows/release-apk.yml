@@ -1,10 +1,15 @@
-name: Build Signed Release APK
+name: Release APK
 
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 0.2.0)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -14,13 +19,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-release:
-    name: Assemble Signed Release APK
+  release-apk:
+    name: Build and Publish Signed Release APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Validate release signing secrets
         env:
@@ -30,9 +37,25 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Missing one or more required secrets: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
+            echo "::error::Missing one or more required secrets: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD. Run 'Create Release Keystore' first."
             exit 1
           fi
+
+      - name: Compute release version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW_VERSION="${{ inputs.version }}"
+          else
+            RAW_VERSION="${{ github.ref_name }}"
+          fi
+          VERSION_NAME="${RAW_VERSION#v}"
+          TAG_NAME="v${VERSION_NAME}"
+          VERSION_CODE="${{ github.run_number }}"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Releasing Dayfall ${VERSION_NAME} (tag ${TAG_NAME}, versionCode ${VERSION_CODE})"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -46,13 +69,18 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
-      - name: Decode release keystore
+      - name: Decode release keystore and build signed release APK
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
+          set -euo pipefail
+          mkdir -p dist
+
           echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
           if [ "$KEY_ALIAS" != "upload" ]; then
             keytool -changealias \
@@ -63,26 +91,39 @@ jobs:
               -keypass "$KEY_PASSWORD"
           fi
 
-      - name: Build Signed Release APK
-        env:
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
+          KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks" \
+          STORE_PASSWORD="$KEYSTORE_PASSWORD" \
+          KEY_PASSWORD="$KEY_PASSWORD" \
+            ./gradlew assembleRelease \
+              -PappVersionCode="$VERSION_CODE" \
+              -PappVersionName="$VERSION_NAME"
+
+          APK_OUT="dist/Dayfall-${VERSION_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
+
+          APK_SHA256="$(sha256sum "$APK_OUT" | awk '{print $1}')"
+          {
+            echo "## Dayfall ${VERSION_NAME} Release APK"
+            echo ""
+            echo "- **File:** \`Dayfall-${VERSION_NAME}.apk\`"
+            echo "- **Version Code:** \`${VERSION_CODE}\`"
+            echo "- **SHA-256:** \`${APK_SHA256}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Dayfall-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: Dayfall-${{ steps.version.outputs.version_name }}.apk
+          path: dist/Dayfall-*.apk
           retention-days: 30
 
-      - name: Attach Release APK to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: Dayfall ${{ steps.version.outputs.version_name }}
           generate_release_notes: true
-          files: app/build/outputs/apk/release/*.apk
+          files: dist/Dayfall-*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

@@ -18,12 +18,18 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.RequiresApi
 import androidx.exifinterface.media.ExifInterface
 import com.example.R
+import com.samfoundsus.dayfall.imagegen.OklabRemapper
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+data class AutoSourceSaveResult(
+    val success: Boolean,
+    val sourceIsDark: Boolean = false,
+)
 
 enum class ImageLoadFailureReason {
     TOO_LARGE,
@@ -64,6 +70,13 @@ class WallpaperRepository(private val context: Context) {
     fun getThumbnailFile(isDark: Boolean): File {
         val fileName = if (isDark) DARK_THUMB_FILE_NAME else LIGHT_THUMB_FILE_NAME
         return File(context.filesDir, fileName)
+    }
+
+    fun getAutoSourceFile(): File = File(context.filesDir, SOURCE_FILE_NAME)
+
+    fun hasAutoSource(): Boolean {
+        val file = getAutoSourceFile()
+        return file.exists() && file.length() > 0L
     }
 
     fun hasCustomWallpaper(isDark: Boolean): Boolean {
@@ -264,6 +277,196 @@ class WallpaperRepository(private val context: Context) {
     }
 
     /**
+     * One-image auto mode: renders [sourceCropRect] at screen resolution, saves it as `source.jpg`,
+     * detects light vs dark via mean Oklab L, saves it into its own slot (`light.jpg` or `dark.jpg`),
+     * generates and saves the opposite slot via [OklabRemapper], writes both thumbnails, and
+     * broadcasts reload. Releases all full-resolution bitmaps before returning.
+     */
+    fun saveAutoSourceWallpaper(
+        sourceBitmap: Bitmap,
+        sourceCropRect: RectF,
+        style: AutoStyle,
+        strength: Int,
+    ): AutoSourceSaveResult {
+        if (sourceBitmap.isRecycled || sourceCropRect.width() <= 0f || sourceCropRect.height() <= 0f) {
+            return AutoSourceSaveResult(success = false)
+        }
+
+        val (screenWidth, screenHeight) = getScreenSize()
+        val outputWidth = screenWidth.coerceAtLeast(1)
+        val outputHeight = screenHeight.coerceAtLeast(1)
+
+        val croppedBitmap = try {
+            Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+        } catch (oom: OutOfMemoryError) {
+            Log.e(LOG_TAG, "Failed to allocate screen-resolution source bitmap", oom)
+            return AutoSourceSaveResult(success = false)
+        }
+
+        var generatedBitmap: Bitmap? = null
+        return try {
+            val canvas = Canvas(croppedBitmap)
+            val matrix = computeCropOutputMatrix(
+                sourceCropRect = sourceCropRect,
+                outputWidth = outputWidth,
+                outputHeight = outputHeight,
+            )
+            val paint = Paint(
+                Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG
+            )
+            canvas.drawBitmap(sourceBitmap, matrix, paint)
+
+            val sourceIsLight = OklabRemapper.detectIsLightSource(croppedBitmap)
+            val sourceIsDark = !sourceIsLight
+
+            // 1. Save canonical source.jpg at screen resolution.
+            val sourceSaved = writeJpegAtomically(
+                bitmap = croppedBitmap,
+                tempFile = File(context.filesDir, SOURCE_TEMP_FILE_NAME),
+                targetFile = getAutoSourceFile(),
+                quality = JPEG_QUALITY,
+            )
+            if (!sourceSaved) return AutoSourceSaveResult(success = false)
+
+            // 2. Save the source into its detected slot (light.jpg or dark.jpg) + thumbnail.
+            val ownTarget = getWallpaperFile(sourceIsDark)
+            val ownTemp = File(context.filesDir, if (sourceIsDark) DARK_TEMP_FILE_NAME else LIGHT_TEMP_FILE_NAME)
+            if (!writeJpegAtomically(croppedBitmap, ownTemp, ownTarget, JPEG_QUALITY)) {
+                return AutoSourceSaveResult(success = false)
+            }
+            saveThumbnailFromBitmap(sourceIsDark, croppedBitmap)
+
+            // 3. Generate the opposite slot from the cropped bitmap + thumbnail.
+            val generatedIsDark = !sourceIsDark
+            generatedBitmap = OklabRemapper.remapBitmap(
+                source = croppedBitmap,
+                toDark = generatedIsDark,
+                flip = (style == AutoStyle.FLIP),
+                strength = strength.toFloat(),
+            )
+            val genTarget = getWallpaperFile(generatedIsDark)
+            val genTemp = File(context.filesDir, if (generatedIsDark) DARK_TEMP_FILE_NAME else LIGHT_TEMP_FILE_NAME)
+            if (!writeJpegAtomically(generatedBitmap, genTemp, genTarget, JPEG_QUALITY)) {
+                return AutoSourceSaveResult(success = false)
+            }
+            saveThumbnailFromBitmap(generatedIsDark, generatedBitmap)
+
+            sendWallpaperUpdatedBroadcast(generatedIsDark)
+            AutoSourceSaveResult(success = true, sourceIsDark = sourceIsDark)
+        } catch (e: Exception) {
+            Log.e(LOG_TAG, "Failed saving auto-mode wallpapers", e)
+            AutoSourceSaveResult(success = false)
+        } catch (oom: OutOfMemoryError) {
+            Log.e(LOG_TAG, "OOM saving auto-mode wallpapers", oom)
+            AutoSourceSaveResult(success = false)
+        } finally {
+            if (generatedBitmap != null && !generatedBitmap.isRecycled) {
+                generatedBitmap.recycle()
+            }
+            if (!croppedBitmap.isRecycled) {
+                croppedBitmap.recycle()
+            }
+        }
+    }
+
+    /**
+     * Loads a small ~360 px wide copy of `source.jpg` for instant live preview remapping
+     * while the user adjusts Style or Strength.
+     */
+    fun loadAutoSourcePreviewCopy(): Bitmap? {
+        val sourceFile = getAutoSourceFile()
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return null
+
+        val boundsOptions = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        BitmapFactory.decodeFile(sourceFile.absolutePath, boundsOptions)
+        if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) return null
+
+        val targetHeight = (
+            (boundsOptions.outHeight.toFloat() / boundsOptions.outWidth.toFloat()) *
+                AUTO_PREVIEW_WIDTH_PX
+            ).roundToInt().coerceAtLeast(1)
+
+        val decodeOptions = BitmapFactory.Options().apply {
+            inSampleSize = calculateInSampleSize(
+                sourceWidth = boundsOptions.outWidth,
+                sourceHeight = boundsOptions.outHeight,
+                targetWidth = AUTO_PREVIEW_WIDTH_PX,
+                targetHeight = targetHeight,
+            )
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+
+        val decoded = BitmapFactory.decodeFile(sourceFile.absolutePath, decodeOptions) ?: return null
+        if (decoded.width <= AUTO_PREVIEW_WIDTH_PX) {
+            return decoded
+        }
+        val scaledHeight = (
+            (decoded.height.toFloat() / decoded.width.toFloat()) * AUTO_PREVIEW_WIDTH_PX
+            ).roundToInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(decoded, AUTO_PREVIEW_WIDTH_PX, scaledHeight, true)
+        if (scaled != decoded) {
+            decoded.recycle()
+        }
+        return scaled
+    }
+
+    /**
+     * Renders the full-resolution generated counterpart from `source.jpg` for [style] and [strength],
+     * saves it into the generated slot plus its thumbnail, releases both full-res bitmaps, and
+     * broadcasts reload to `:wallpaper`.
+     */
+    fun regenerateAutoCounterpart(
+        sourceIsDark: Boolean,
+        style: AutoStyle,
+        strength: Int,
+    ): Boolean {
+        val sourceFile = getAutoSourceFile()
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return false
+
+        val (screenWidth, screenHeight) = getScreenSize()
+        val sourceBitmap = decodeFileDownsampled(
+            file = sourceFile,
+            targetWidth = screenWidth.coerceAtLeast(1),
+            targetHeight = screenHeight.coerceAtLeast(1),
+        ) ?: return false
+
+        var generatedBitmap: Bitmap? = null
+        return try {
+            val generatedIsDark = !sourceIsDark
+            generatedBitmap = OklabRemapper.remapBitmap(
+                source = sourceBitmap,
+                toDark = generatedIsDark,
+                flip = (style == AutoStyle.FLIP),
+                strength = strength.toFloat(),
+            )
+
+            val targetFile = getWallpaperFile(generatedIsDark)
+            val tempFile = File(context.filesDir, if (generatedIsDark) DARK_TEMP_FILE_NAME else LIGHT_TEMP_FILE_NAME)
+            val saved = writeJpegAtomically(generatedBitmap, tempFile, targetFile, JPEG_QUALITY)
+            if (!saved) return false
+
+            saveThumbnailFromBitmap(generatedIsDark, generatedBitmap)
+            sendWallpaperUpdatedBroadcast(generatedIsDark)
+            true
+        } catch (e: Exception) {
+            Log.e(LOG_TAG, "Failed regenerating auto counterpart", e)
+            false
+        } catch (oom: OutOfMemoryError) {
+            Log.e(LOG_TAG, "OOM regenerating auto counterpart", oom)
+            false
+        } finally {
+            if (generatedBitmap != null && !generatedBitmap.isRecycled) {
+                generatedBitmap.recycle()
+            }
+            if (!sourceBitmap.isRecycled) {
+                sourceBitmap.recycle()
+            }
+        }
+    }
+
+    /**
      * Deletes the saved custom image and its thumbnail for [isDark] so Dayfall reverts to its
      * placeholder, then broadcasts an explicit reload intent to the `:wallpaper` process.
      */
@@ -279,6 +482,45 @@ class WallpaperRepository(private val context: Context) {
             sendWallpaperUpdatedBroadcast(isDark)
         }
         return deletedMain
+    }
+
+    /**
+     * Clears `source.jpg`, `light.jpg`, `dark.jpg`, and both thumbnails (used when resetting
+     * in one-image mode) and broadcasts reload to `:wallpaper`.
+     */
+    fun resetAllWallpapers(): Boolean {
+        val files = listOf(
+            getAutoSourceFile(),
+            getWallpaperFile(isDark = false),
+            getWallpaperFile(isDark = true),
+            getThumbnailFile(isDark = false),
+            getThumbnailFile(isDark = true),
+        )
+        var anyExisted = false
+        var allDeleted = true
+        files.forEach { file ->
+            if (file.exists()) {
+                anyExisted = true
+                if (!file.delete()) {
+                    allDeleted = false
+                }
+            }
+        }
+        if (anyExisted) {
+            sendWallpaperUpdatedBroadcast(isDark = false)
+        }
+        return allDeleted
+    }
+
+    private fun saveThumbnailFromBitmap(isDark: Boolean, fullBitmap: Bitmap) {
+        val thumbBitmap = createThumbnailCopy(fullBitmap, THUMBNAIL_MAX_DIM)
+        try {
+            writeThumbnailFile(isDark, thumbBitmap)
+        } finally {
+            if (thumbBitmap != fullBitmap && !thumbBitmap.isRecycled) {
+                thumbBitmap.recycle()
+            }
+        }
     }
 
     fun getScreenSize(): Pair<Int, Int> {
@@ -624,8 +866,10 @@ class WallpaperRepository(private val context: Context) {
 
         const val LIGHT_FILE_NAME = "light.jpg"
         const val DARK_FILE_NAME = "dark.jpg"
+        const val SOURCE_FILE_NAME = "source.jpg"
         const val LIGHT_TEMP_FILE_NAME = "light.tmp"
         const val DARK_TEMP_FILE_NAME = "dark.tmp"
+        const val SOURCE_TEMP_FILE_NAME = "source.tmp"
         const val LIGHT_THUMB_FILE_NAME = "light_thumb.jpg"
         const val DARK_THUMB_FILE_NAME = "dark_thumb.jpg"
         private const val LIGHT_THUMB_TEMP_FILE_NAME = "light_thumb.tmp"
@@ -634,6 +878,7 @@ class WallpaperRepository(private val context: Context) {
         private const val JPEG_QUALITY = 95
         private const val THUMBNAIL_JPEG_QUALITY = 85
         const val THUMBNAIL_MAX_DIM = 512
+        private const val AUTO_PREVIEW_WIDTH_PX = 360
 
         private fun modeName(isDark: Boolean): String = if (isDark) "dark" else "light"
 

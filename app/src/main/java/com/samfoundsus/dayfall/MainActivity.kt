@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -15,7 +16,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +36,7 @@ import com.samfoundsus.dayfall.service.DayfallWallpaperService
 import com.samfoundsus.dayfall.ui.CropScreen
 import com.samfoundsus.dayfall.ui.HomeScreen
 import com.samfoundsus.dayfall.ui.HomeViewModel
+import com.samfoundsus.dayfall.ui.SettingsScreen
 import com.samfoundsus.dayfall.ui.theme.DayfallTheme
 import kotlinx.coroutines.launch
 
@@ -58,6 +62,7 @@ class MainActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 val lifecycleOwner = LocalLifecycleOwner.current
                 var pendingPickIsDark by rememberSaveable { mutableStateOf(false) }
+                var showSettings by rememberSaveable { mutableStateOf(false) }
 
                 val photoPickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.PickVisualMedia(),
@@ -73,7 +78,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Refresh active live wallpaper status and system theme on return from picker/preview.
+                LaunchedEffect(viewModel) {
+                    viewModel.updateSnackbarEvents.collect { release ->
+                        val result = snackbarHostState.showSnackbar(
+                            message = getString(R.string.snackbar_update_available),
+                            actionLabel = getString(R.string.action_update),
+                            duration = SnackbarDuration.Long,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            openUrlInBrowser(release.apkDownloadUrl)
+                        }
+                    }
+                }
+
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
@@ -87,46 +104,72 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val cropSession = uiState.cropSession
-                if (cropSession != null) {
-                    CropScreen(
-                        session = cropSession,
-                        onCancel = viewModel::onCropCancel,
-                        onDone = viewModel::onCropDone,
-                    )
-                } else {
-                    HomeScreen(
-                        uiState = uiState,
-                        snackbarHostState = snackbarHostState,
-                        onPickImage = { isDark ->
-                            pendingPickIsDark = isDark
-                            try {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(
-                                        ActivityResultContracts.PickVisualMedia.ImageOnly
+                when {
+                    cropSession != null -> {
+                        CropScreen(
+                            session = cropSession,
+                            onCancel = viewModel::onCropCancel,
+                            onDone = viewModel::onCropDone,
+                        )
+                    }
+                    showSettings -> {
+                        SettingsScreen(
+                            updateState = uiState.updateState,
+                            onNavigateBack = { showSettings = false },
+                            onCheckForUpdates = viewModel::checkForUpdatesManually,
+                            onOpenUpdateUrl = ::openUrlInBrowser,
+                        )
+                    }
+                    else -> {
+                        HomeScreen(
+                            uiState = uiState,
+                            snackbarHostState = snackbarHostState,
+                            onModeSelected = viewModel::onModeSelected,
+                            onPickImage = { isDark ->
+                                pendingPickIsDark = isDark
+                                try {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(
+                                            ActivityResultContracts.PickVisualMedia.ImageOnly
+                                        )
                                     )
-                                )
-                            } catch (_: ActivityNotFoundException) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        getString(R.string.error_image_read)
-                                    )
+                                } catch (_: ActivityNotFoundException) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            getString(R.string.error_image_read)
+                                        )
+                                    }
                                 }
-                            }
-                        },
-                        onResetWallpaper = viewModel::onResetWallpaper,
-                        onSetWallpaperClick = {
-                            val launched = launchLiveWallpaperPreview()
-                            if (!launched) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        getString(R.string.error_no_wallpaper_picker)
-                                    )
+                            },
+                            onResetWallpaper = viewModel::onResetWallpaper,
+                            onAutoStyleSelected = viewModel::onAutoStyleSelected,
+                            onAutoStrengthChanged = viewModel::onAutoStrengthChanged,
+                            onAutoStrengthChangeFinished = viewModel::onAutoStrengthChangeFinished,
+                            onOpenSettings = { showSettings = true },
+                            onSetWallpaperClick = {
+                                viewModel.flushPendingAutoRenderThen {
+                                    val launched = launchLiveWallpaperPreview()
+                                    if (!launched) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                getString(R.string.error_no_wallpaper_picker)
+                                            )
+                                        }
+                                    }
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
             }
+        }
+    }
+
+    private fun openUrlInBrowser(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
+            // Ignore silently if no browser can handle the link.
         }
     }
 
