@@ -1,12 +1,18 @@
 package com.samfoundsus.dayfall.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +24,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -34,25 +41,26 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -64,12 +72,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -78,10 +92,16 @@ import com.samfoundsus.dayfall.data.DraftState
 import com.samfoundsus.dayfall.data.SlotDraft
 import com.samfoundsus.dayfall.data.SlotOrigin
 import com.samfoundsus.dayfall.data.WallpaperMode
+import com.samfoundsus.dayfall.ui.components.ExpressiveSlider
+import com.samfoundsus.dayfall.ui.components.ExpressiveSnackbarHost
+import com.samfoundsus.dayfall.ui.components.ExpressiveWavyProgressBar
 import com.samfoundsus.dayfall.ui.theme.DayfallTheme
-import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalSharedTransitionApi::class,
+)
 @Composable
 fun HomeScreen(
     uiState: HomeUiState,
@@ -102,9 +122,12 @@ fun HomeScreen(
     onSetWallpaperClick: () -> Unit,
     onChangeScreensClick: () -> Unit,
     modifier: Modifier = Modifier,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedContentScope: AnimatedContentScope? = null,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val draft = uiState.draft
+    val haptic = LocalHapticFeedback.current
 
     Scaffold(
         modifier = modifier
@@ -113,25 +136,32 @@ fun HomeScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            LargeTopAppBar(
+            LargeFlexibleTopAppBar(
                 title = {
                     Text(
                         text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("app_title"),
                     )
                 },
                 actions = {
                     if (draft.hasUnappliedChanges) {
                         TextButton(
-                            onClick = onDiscardChanges,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                onDiscardChanges()
+                            },
                             enabled = !uiState.isApplying,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.testTag("discard_button"),
+                            shapes = ButtonDefaults.shapes(),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("discard_button"),
                         ) {
                             Text(
                                 text = stringResource(R.string.action_discard),
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLargeEmphasized,
                                 maxLines = 1,
                             )
                         }
@@ -140,8 +170,11 @@ fun HomeScreen(
                     TextButton(
                         onClick = onSavePairClick,
                         enabled = !uiState.isApplying,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.testTag("save_pair_button"),
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("save_pair_button"),
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_bookmark),
@@ -151,13 +184,14 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = stringResource(R.string.action_save),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLargeEmphasized,
                             maxLines = 1,
                         )
                     }
 
                     IconButton(
                         onClick = onOpenLibrary,
+                        shapes = IconButtonDefaults.shapes(),
                         modifier = Modifier.testTag("library_button"),
                     ) {
                         Icon(
@@ -169,6 +203,7 @@ fun HomeScreen(
 
                     IconButton(
                         onClick = onOpenSettings,
+                        shapes = IconButtonDefaults.shapes(),
                         modifier = Modifier.testTag("settings_button"),
                     ) {
                         Icon(
@@ -178,7 +213,7 @@ fun HomeScreen(
                         )
                     }
                 },
-                colors = TopAppBarDefaults.largeTopAppBarColors(
+                colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
@@ -187,15 +222,21 @@ fun HomeScreen(
                 scrollBehavior = scrollBehavior,
             )
         },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = { ExpressiveSnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             HomeBottomAction(
                 isDayfallActive = uiState.isDayfallActive,
                 showLockScreenPrompt = uiState.showLockScreenPrompt,
                 hasUnappliedChanges = draft.hasUnappliedChanges,
                 isApplying = uiState.isApplying,
-                onApplyClick = onApplyClick,
-                onSetWallpaperClick = onSetWallpaperClick,
+                onApplyClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    onApplyClick()
+                },
+                onSetWallpaperClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    onSetWallpaperClick()
+                },
                 onChangeScreensClick = onChangeScreensClick,
             )
         },
@@ -211,12 +252,15 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .widthIn(max = 600.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 ModeSelector(
                     selectedMode = draft.mode,
-                    onModeSelected = onModeSelected,
+                    onModeSelected = { mode ->
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        onModeSelected(mode)
+                    },
                 )
 
                 val isOneImage = draft.mode == WallpaperMode.ONE_IMAGE
@@ -247,7 +291,7 @@ fun HomeScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     WallpaperSlot(
                         bitmap = uiState.lightPreview,
@@ -264,6 +308,9 @@ fun HomeScreen(
                         onReset = { onResetWallpaper(false) },
                         testTag = "light_wallpaper_preview",
                         menuTestTag = "light_wallpaper_menu_button",
+                        sharedKey = "wallpaper_slot_light",
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedContentScope = animatedContentScope,
                         modifier = Modifier.weight(1f),
                     )
 
@@ -282,6 +329,9 @@ fun HomeScreen(
                         onReset = { onResetWallpaper(true) },
                         testTag = "dark_wallpaper_preview",
                         menuTestTag = "dark_wallpaper_menu_button",
+                        sharedKey = "wallpaper_slot_dark",
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedContentScope = animatedContentScope,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -305,7 +355,10 @@ fun HomeScreen(
                     AutoModeControls(
                         style = draft.autoStyle,
                         strength = draft.autoStrength,
-                        onStyleSelected = onAutoStyleSelected,
+                        onStyleSelected = { style ->
+                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            onAutoStyleSelected(style)
+                        },
                         onStrengthChanged = onAutoStrengthChanged,
                         onStrengthChangeFinished = onAutoStrengthChangeFinished,
                     )
@@ -315,7 +368,7 @@ fun HomeScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ModeSelector(
     selectedMode: WallpaperMode,
@@ -326,29 +379,64 @@ private fun ModeSelector(
         WallpaperMode.ONE_IMAGE to stringResource(R.string.mode_one_image),
     )
 
-    SingleChoiceSegmentedButtonRow(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("mode_segmented_row"),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
         options.forEachIndexed { index, (mode, label) ->
-            SegmentedButton(
-                selected = selectedMode == mode,
-                onClick = { onModeSelected(mode) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                modifier = Modifier.testTag(
-                    if (mode == WallpaperMode.TWO_IMAGES) "mode_two_images_button" else "mode_one_image_button"
+            val checked = selectedMode == mode
+            ToggleButton(
+                checked = checked,
+                onCheckedChange = { if (it || !checked) onModeSelected(mode) },
+                shapes = when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                colors = ToggleButtonDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .semantics { role = Role.RadioButton }
+                    .testTag(
+                        if (mode == WallpaperMode.TWO_IMAGES) {
+                            "mode_two_images_button"
+                        } else {
+                            "mode_one_image_button"
+                        }
+                    ),
             ) {
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Outlined.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(ToggleButtonDefaults.IconSpacing))
+                }
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = if (checked) {
+                        MaterialTheme.typography.labelLargeEmphasized
+                    } else {
+                        MaterialTheme.typography.labelLarge
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AutoModeControls(
     style: AutoStyle,
@@ -357,67 +445,76 @@ private fun AutoModeControls(
     onStrengthChanged: (Int) -> Unit,
     onStrengthChangeFinished: () -> Unit,
 ) {
-    Column(
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = stringResource(R.string.label_style),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                StyleChip(
-                    label = stringResource(R.string.style_soft),
-                    selected = style == AutoStyle.SOFT,
-                    onClick = { onStyleSelected(AutoStyle.SOFT) },
-                    testTag = "style_soft_chip",
-                )
-                StyleChip(
-                    label = stringResource(R.string.style_flip),
-                    selected = style == AutoStyle.FLIP,
-                    onClick = { onStyleSelected(AutoStyle.FLIP) },
-                    testTag = "style_flip_chip",
-                )
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = stringResource(R.string.label_strength),
-                    style = MaterialTheme.typography.titleMedium,
+                    text = stringResource(R.string.label_style),
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                    text = stringResource(R.string.format_percent, strength),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StyleChip(
+                        label = stringResource(R.string.style_soft),
+                        selected = style == AutoStyle.SOFT,
+                        onClick = { onStyleSelected(AutoStyle.SOFT) },
+                        testTag = "style_soft_chip",
+                    )
+                    StyleChip(
+                        label = stringResource(R.string.style_flip),
+                        selected = style == AutoStyle.FLIP,
+                        onClick = { onStyleSelected(AutoStyle.FLIP) },
+                        testTag = "style_flip_chip",
+                    )
+                }
             }
 
-            Slider(
-                value = strength.toFloat(),
-                onValueChange = { onStrengthChanged(it.roundToInt()) },
-                onValueChangeFinished = onStrengthChangeFinished,
-                valueRange = 0f..100f,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("strength_slider"),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_strength),
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.format_percent, strength),
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                ExpressiveSlider(
+                    value = strength,
+                    valueRange = 0f..100f,
+                    onValueChange = onStrengthChanged,
+                    onValueChangeFinished = onStrengthChangeFinished,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("strength_slider"),
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun StyleChip(
     label: String,
@@ -425,13 +522,49 @@ private fun StyleChip(
     onClick: () -> Unit,
     testTag: String,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val cornerRadius by animateDpAsState(
+        targetValue = when {
+            isPressed -> 10.dp
+            selected -> 24.dp
+            else -> 12.dp
+        },
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "${testTag}_shape_morph",
+    )
+    val morphedShape = RoundedCornerShape(cornerRadius)
+
     FilterChip(
         selected = selected,
         onClick = onClick,
+        interactionSource = interactionSource,
+        shapes = FilterChipDefaults.shapes(
+            shape = morphedShape,
+            pressedShape = RoundedCornerShape(10.dp),
+            selectedShape = morphedShape,
+        ),
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            labelColor = MaterialTheme.colorScheme.onSurface,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+            selectedBorderColor = Color.Transparent,
+        ),
         label = {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = if (selected) {
+                    MaterialTheme.typography.labelLargeEmphasized
+                } else {
+                    MaterialTheme.typography.labelLarge
+                },
             )
         },
         leadingIcon = if (selected) {
@@ -445,11 +578,17 @@ private fun StyleChip(
         } else {
             null
         },
-        modifier = Modifier.testTag(testTag),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTag),
     )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(
+    ExperimentalFoundationApi::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalSharedTransitionApi::class,
+)
 @Composable
 private fun WallpaperSlot(
     bitmap: Bitmap?,
@@ -466,41 +605,72 @@ private fun WallpaperSlot(
     onReset: () -> Unit,
     testTag: String,
     menuTestTag: String,
+    sharedKey: String,
+    sharedTransitionScope: SharedTransitionScope?,
+    animatedContentScope: AnimatedContentScope?,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val previewShape = RoundedCornerShape(24.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val cornerRadius by animateDpAsState(
+        targetValue = if (isPressed) 16.dp else 28.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "${testTag}_corner",
+    )
+    val previewShape = RoundedCornerShape(cornerRadius)
+    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.geometry.Rect>()
+    val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         val outlineModifier = if (isCurrentSystemTheme) {
             Modifier.border(
-                width = 2.dp,
+                width = 2.5.dp,
                 color = MaterialTheme.colorScheme.primary,
                 shape = previewShape,
             )
         } else {
-            Modifier
+            Modifier.border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+                shape = previewShape,
+            )
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(9f / 19.5f)
-                .clip(previewShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .then(outlineModifier)
-                .combinedClickable(
-                    onClick = onEdit,
-                    onLongClick = { menuExpanded = true },
+        val basePreviewModifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(9f / 19.5f)
+            .clip(previewShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .then(outlineModifier)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onEdit,
+                onLongClick = { menuExpanded = true },
+            )
+            .testTag(testTag)
+
+        val previewModifier = if (sharedTransitionScope != null && animatedContentScope != null) {
+            with(sharedTransitionScope) {
+                basePreviewModifier.sharedElement(
+                    sharedContentState = rememberSharedContentState(key = sharedKey),
+                    animatedVisibilityScope = animatedContentScope,
+                    boundsTransform = { _, _ -> spatialSpec },
                 )
-                .testTag(testTag),
-        ) {
+            }
+        } else {
+            basePreviewModifier
+        }
+
+        Box(modifier = previewModifier) {
             Crossfade(
                 targetState = bitmap,
+                animationSpec = effectsSpec,
                 label = "${testTag}_crossfade",
                 modifier = Modifier.fillMaxSize(),
             ) { currentBitmap ->
@@ -516,14 +686,17 @@ private fun WallpaperSlot(
             }
         }
 
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .heightIn(min = 48.dp)
+                .padding(start = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center,
             ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -531,17 +704,19 @@ private fun WallpaperSlot(
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.titleSmallEmphasized,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (accentArgb != null) {
                         Box(
                             modifier = Modifier
-                                .size(9.dp)
+                                .size(10.dp)
                                 .clip(CircleShape)
                                 .background(Color(accentArgb))
                                 .border(
-                                    width = 0.5.dp,
+                                    width = 1.dp,
                                     color = MaterialTheme.colorScheme.outlineVariant,
                                     shape = CircleShape,
                                 )
@@ -554,13 +729,16 @@ private fun WallpaperSlot(
                         text = subLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
 
-            Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+            Box {
                 IconButton(
                     onClick = { menuExpanded = true },
+                    shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.testTag(menuTestTag),
                 ) {
                     Icon(
@@ -574,12 +752,14 @@ private fun WallpaperSlot(
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
+                    shape = MaterialTheme.shapes.medium,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     DropdownMenuItem(
                         text = {
                             Text(
                                 text = stringResource(R.string.action_edit),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         },
@@ -588,7 +768,7 @@ private fun WallpaperSlot(
                                 painter = painterResource(id = R.drawable.ic_edit),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(22.dp),
                             )
                         },
                         onClick = {
@@ -601,7 +781,7 @@ private fun WallpaperSlot(
                         text = {
                             Text(
                                 text = stringResource(R.string.action_replace_image),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         },
@@ -610,7 +790,7 @@ private fun WallpaperSlot(
                                 painter = painterResource(id = R.drawable.ic_replace_image),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(22.dp),
                             )
                         },
                         onClick = {
@@ -624,7 +804,7 @@ private fun WallpaperSlot(
                             text = {
                                 Text(
                                     text = stringResource(R.string.action_regenerate_auto),
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                             },
@@ -633,7 +813,7 @@ private fun WallpaperSlot(
                                     painter = painterResource(id = R.drawable.ic_auto_awesome),
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(24.dp),
+                                    modifier = Modifier.size(22.dp),
                                 )
                             },
                             onClick = {
@@ -648,7 +828,7 @@ private fun WallpaperSlot(
                             text = {
                                 Text(
                                     text = stringResource(R.string.action_reset),
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                             },
@@ -657,7 +837,7 @@ private fun WallpaperSlot(
                                     painter = painterResource(id = R.drawable.ic_reset),
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(24.dp),
+                                    modifier = Modifier.size(22.dp),
                                 )
                             },
                             onClick = {
@@ -672,6 +852,7 @@ private fun WallpaperSlot(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun HomeBottomAction(
     isDayfallActive: Boolean,
@@ -682,126 +863,132 @@ private fun HomeBottomAction(
     onSetWallpaperClick: () -> Unit,
     onChangeScreensClick: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        if (showLockScreenPrompt) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 568.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.lock_screen_not_using_dayfall),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isApplying) {
+                ExpressiveWavyProgressBar(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 568.dp)
+                        .testTag("apply_wavy_progress"),
                 )
-                TextButton(
-                    onClick = onChangeScreensClick,
-                    modifier = Modifier.testTag("use_on_lock_screen_button"),
+            }
+
+            if (showLockScreenPrompt) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 568.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = stringResource(R.string.action_use_on_lock_screen),
-                        style = MaterialTheme.typography.labelMedium,
+                        text = stringResource(R.string.lock_screen_not_using_dayfall),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    TextButton(
+                        onClick = onChangeScreensClick,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("use_on_lock_screen_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_use_on_lock_screen),
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                        )
+                    }
                 }
             }
-        }
 
-        val buttonModifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 568.dp)
-            .height(56.dp)
-            .testTag("set_wallpaper_button")
+            val buttonModifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 568.dp)
+                .heightIn(min = ButtonDefaults.MediumContainerHeight)
+                .testTag("set_wallpaper_button")
 
-        when {
-            !isDayfallActive -> {
-                Button(
-                    onClick = onSetWallpaperClick,
-                    enabled = !isApplying,
-                    shape = CircleShape,
-                    modifier = buttonModifier,
-                ) {
-                    if (isApplying) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
+            when {
+                !isDayfallActive -> {
+                    Button(
+                        onClick = onSetWallpaperClick,
+                        enabled = !isApplying,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.LargeContentPadding,
+                        modifier = buttonModifier,
+                    ) {
                         Text(
                             text = stringResource(R.string.action_set_wallpaper),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.titleMediumEmphasized,
                         )
                     }
                 }
-            }
 
-            hasUnappliedChanges -> {
-                Button(
-                    onClick = onApplyClick,
-                    enabled = !isApplying,
-                    shape = CircleShape,
-                    modifier = buttonModifier,
-                ) {
-                    if (isApplying) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
+                hasUnappliedChanges -> {
+                    Button(
+                        onClick = onApplyClick,
+                        enabled = !isApplying,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.LargeContentPadding,
+                        modifier = buttonModifier,
+                    ) {
                         Text(
                             text = stringResource(R.string.action_apply),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.titleMediumEmphasized,
+                        )
+                    }
+                }
+
+                else -> {
+                    FilledTonalButton(
+                        onClick = {},
+                        enabled = false,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.LargeContentPadding,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                        modifier = buttonModifier,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_wallpaper_active),
+                            style = MaterialTheme.typography.titleMediumEmphasized,
                         )
                     }
                 }
             }
 
-            else -> {
-                FilledTonalButton(
-                    onClick = {},
-                    enabled = false,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                    modifier = buttonModifier,
+            if (isDayfallActive) {
+                TextButton(
+                    onClick = onChangeScreensClick,
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("change_screens_button"),
                 ) {
                     Text(
-                        text = stringResource(R.string.action_wallpaper_active),
-                        style = MaterialTheme.typography.labelLarge,
+                        text = stringResource(R.string.action_change_screens),
+                        style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
-            }
-        }
-
-        if (isDayfallActive) {
-            TextButton(
-                onClick = onChangeScreensClick,
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("change_screens_button"),
-            ) {
-                Text(
-                    text = stringResource(R.string.action_change_screens),
-                    style = MaterialTheme.typography.labelLarge,
-                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Preview(showBackground = true)
 @Composable
 private fun HomeScreenDraftPreview() {

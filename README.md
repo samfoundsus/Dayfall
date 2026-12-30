@@ -2,12 +2,14 @@
 
 **Dayfall** (`com.samfoundsus.dayfall`) is a minimal, battery-friendly native Android live wallpaper that automatically switches between a light-mode wallpaper and a dark-mode wallpaper when your phone's system theme changes.
 
-Built with Kotlin and Jetpack Compose (Material 3 + Material You dynamic color), Dayfall runs its live wallpaper engine in a dedicated `:wallpaper` process, draws only when the theme, image, or home-screen parallax offset changes, releases bitmaps whenever hidden or backgrounded, and updates system `WallpaperColors` on every switch.
+Built with Kotlin and Jetpack Compose (**Material 3 Expressive** + Material You dynamic color + Google Sans Flex), Dayfall runs its live wallpaper engine in a dedicated `:wallpaper` process, draws only when the theme, image, or home-screen parallax offset changes, releases bitmaps whenever hidden or backgrounded, and updates system `WallpaperColors` on every switch.
 
 ---
 
 ## Features
 
+- **Material 3 Expressive UI:** Spring-driven motion (`MotionScheme.expressive()`), variable `Google Sans Flex` typography across all baseline and emphasized styles, morphing buttons/chips/toggles, floating editor toolbar, segmented settings groups, expressive loading and wavy progress indicators, and full respect for system "Remove animations".
+- **Contrast controls:** **Settings → Appearance → Contrast** offers **Standard**, **Medium**, and **High** levels that strengthen text, outlines, and container separation in both light and dark modes (including Android 13 dynamic color).
 - **Two-image mode:** Pick separate light and dark photos with the zero-permission Android Photo Picker and crop each to your screen's 9:19.5 frame.
 - **One-image auto mode:** Pick a single photo and let Dayfall generate the opposite light or dark counterpart on device using per-pixel Oklab lightness and chroma remapping (`Soft` and `Flip` styles, live `Strength` slider).
 - **Draft & Apply workflow:** Every edit happens safely in a persisted draft and goes live only when you tap **Apply** (or **Set wallpaper**), with **Discard** and **Undo** support.
@@ -24,7 +26,7 @@ Built with Kotlin and Jetpack Compose (Material 3 + Material You dynamic color),
 
 ### Prerequisites
 - JDK 17+
-- Android SDK (`compileSdk 36`, `targetSdk 36`, `minSdk 26`)
+- Android SDK (`compileSdk 37`, `targetSdk 36`, `minSdk 26`)
 
 ### Build a Debug APK
 
@@ -76,11 +78,12 @@ GitHub Actions generates your release keystore once in the cloud—no local keys
 
 ## Publishing a Release
 
-1. Commit and push all changes to your main branch.
-2. Create a GitHub Release with a version tag such as `v1.0.0` (or push the tag directly with `git tag v1.0.0 && git push origin v1.0.0`).
-3. The **Release APK** workflow builds the signed, R8-minified APK (`Dayfall-1.0.0.apk`), attaches it to the GitHub Release, and publishes its SHA-256 checksum in the workflow summary.
+Every push to `main` (ignoring Markdown-only changes) automatically runs the **Publish Release** workflow (`.github/workflows/publish.yml`), which can also be triggered manually via **Actions → Publish Release → Run workflow**:
 
-Every regular push also runs **Build APK** and uploads an installable APK artifact retained for 30 days.
+1. Verifies all four release signing secrets are present (fails immediately rather than publishing a debug-signed APK).
+2. Computes `versionCode = 1000 + github.run_number` and `versionName = 1.0.<run_number>`.
+3. Builds the signed, R8-minified APK (`Dayfall-<versionName>.apk`).
+4. Publishes a GitHub Release tagged `v<versionName>`, attaches the APK, generates release notes, marks it as **Latest**, and logs the SHA-256 checksum in the workflow summary.
 
 ---
 

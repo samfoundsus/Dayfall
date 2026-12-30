@@ -11,25 +11,26 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -45,17 +46,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.samfoundsus.dayfall.imagegen.NormalizedCropRect
+import com.samfoundsus.dayfall.ui.components.ExpressiveWavyProgressBar
 import kotlin.math.max
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CropScreen(
     session: CropSession,
@@ -67,6 +72,7 @@ fun CropScreen(
         onCancel()
     }
 
+    val haptic = LocalHapticFeedback.current
     val bitmap = session.bitmap
     val initialCrop = session.initialCrop
     var frameSize by remember(bitmap, initialCrop) { mutableStateOf(IntSize.Zero) }
@@ -89,7 +95,9 @@ fun CropScreen(
                 title = {
                     Text(
                         text = stringResource(session.titleRes),
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -99,64 +107,72 @@ fun CropScreen(
             )
         },
         bottomBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 568.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextButton(
-                        onClick = onCancel,
-                        enabled = !session.isSaving,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("crop_cancel_button"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.action_cancel),
-                            style = MaterialTheme.typography.labelLarge,
+                    if (session.isSaving) {
+                        ExpressiveWavyProgressBar(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 568.dp),
                         )
                     }
 
-                    Button(
-                        onClick = {
-                            val rect = computeSourceCropRect(
-                                bitmapWidth = bitmap.width,
-                                bitmapHeight = bitmap.height,
-                                frameWidth = frameSize.width,
-                                frameHeight = frameSize.height,
-                                zoom = zoom,
-                                offsetX = offsetX,
-                                offsetY = offsetY,
-                            )
-                            onDone(rect)
-                        },
-                        enabled = !session.isSaving && frameSize.width > 0 && frameSize.height > 0,
-                        shape = CircleShape,
+                    Row(
                         modifier = Modifier
-                            .height(48.dp)
-                            .testTag("crop_done_button"),
+                            .fillMaxWidth()
+                            .widthIn(max = 568.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (session.isSaving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
+                        TextButton(
+                            onClick = onCancel,
+                            enabled = !session.isSaving,
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("crop_cancel_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_cancel),
+                                style = MaterialTheme.typography.labelLargeEmphasized,
                             )
-                        } else {
+                        }
+
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                val rect = computeSourceCropRect(
+                                    bitmapWidth = bitmap.width,
+                                    bitmapHeight = bitmap.height,
+                                    frameWidth = frameSize.width,
+                                    frameHeight = frameSize.height,
+                                    zoom = zoom,
+                                    offsetX = offsetX,
+                                    offsetY = offsetY,
+                                )
+                                onDone(rect)
+                            },
+                            enabled = !session.isSaving && frameSize.width > 0 && frameSize.height > 0,
+                            shapes = ButtonDefaults.shapes(),
+                            contentPadding = ButtonDefaults.LargeContentPadding,
+                            modifier = Modifier
+                                .heightIn(min = 52.dp)
+                                .testTag("crop_done_button"),
+                        ) {
                             Text(
                                 text = stringResource(R.string.action_done),
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLargeEmphasized,
                             )
                         }
                     }
@@ -171,7 +187,7 @@ fun CropScreen(
                 .padding(horizontal = 24.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val frameShape = RoundedCornerShape(24.dp)
+            val frameShape = RoundedCornerShape(28.dp)
             val targetAspect = 9f / 19.5f
             val availableAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else targetAspect
             val sizeModifier = if (availableAspect > targetAspect) {
@@ -189,7 +205,7 @@ fun CropScreen(
                     .clip(frameShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     .border(
-                        width = 1.dp,
+                        width = 1.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant,
                         shape = frameShape,
                     )

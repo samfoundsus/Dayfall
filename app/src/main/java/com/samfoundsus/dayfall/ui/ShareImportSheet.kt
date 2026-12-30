@@ -13,16 +13,19 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -36,12 +39,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.samfoundsus.dayfall.ui.components.ExpressiveLoadingIndicator
+import com.samfoundsus.dayfall.ui.components.ExpressiveWavyProgressBar
 
 data class ShareImportItem(
     val uri: Uri,
@@ -64,7 +71,7 @@ sealed interface ShareImportSession {
     ) : ShareImportSession
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ShareImportBottomSheet(
     session: ShareImportSession,
@@ -73,19 +80,24 @@ fun ShareImportBottomSheet(
     onConfirmImport: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
     val isBusy = session is ShareImportSession.Loading ||
         (session is ShareImportSession.SingleImage && session.isImporting) ||
+        (session is ShareImportSession.TwoImages && session.isImporting)
+    val isImporting = (session is ShareImportSession.SingleImage && session.isImporting) ||
         (session is ShareImportSession.TwoImages && session.isImporting)
 
     ModalBottomSheet(
         onDismissRequest = { if (!isBusy) onDismiss() },
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -93,7 +105,7 @@ fun ShareImportBottomSheet(
         ) {
             Text(
                 text = stringResource(R.string.share_import_title),
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.headlineSmallEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -108,10 +120,7 @@ fun ShareImportBottomSheet(
                             .height(160.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(32.dp),
-                            strokeWidth = 3.dp,
-                        )
+                        ExpressiveLoadingIndicator(size = 44.dp)
                     }
                 }
 
@@ -127,7 +136,7 @@ fun ShareImportBottomSheet(
                         bitmap = session.item.thumbnail,
                         label = stringResource(R.string.mode_one_image),
                         contentDescription = stringResource(R.string.cd_shared_image_preview),
-                        modifier = Modifier.width(124.dp),
+                        modifier = Modifier.width(128.dp),
                     )
                 }
 
@@ -160,11 +169,14 @@ fun ShareImportBottomSheet(
                     }
 
                     OutlinedButton(
-                        onClick = onSwapTwoImages,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.ToggleOn)
+                            onSwapTwoImages()
+                        },
                         enabled = !session.isImporting,
-                        shape = CircleShape,
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("share_import_swap_button"),
                     ) {
                         Icon(
@@ -175,10 +187,16 @@ fun ShareImportBottomSheet(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = stringResource(R.string.action_swap),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
                 }
+            }
+
+            if (isImporting) {
+                ExpressiveWavyProgressBar(
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             Row(
@@ -189,36 +207,32 @@ fun ShareImportBottomSheet(
                 TextButton(
                     onClick = onDismiss,
                     enabled = !isBusy,
+                    shapes = ButtonDefaults.shapes(),
                     modifier = Modifier
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("share_import_cancel_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.action_cancel),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
 
                 Button(
-                    onClick = onConfirmImport,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onConfirmImport()
+                    },
                     enabled = !isBusy,
-                    shape = CircleShape,
+                    shapes = ButtonDefaults.shapes(),
                     modifier = Modifier
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("share_import_confirm_button"),
                 ) {
-                    if (isBusy && session !is ShareImportSession.Loading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.action_import),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.action_import),
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
                 }
             }
         }
@@ -241,7 +255,7 @@ private fun ShareThumbCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(9f / 19.5f)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(24.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
             if (!bitmap.isRecycled) {
@@ -256,7 +270,7 @@ private fun ShareThumbCard(
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLargeEmphasized,
             color = MaterialTheme.colorScheme.onSurface,
         )
     }

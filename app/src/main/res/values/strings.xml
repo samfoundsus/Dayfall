@@ -119,5 +119,17 @@
     <string name="error_apply_failed">Couldn\'t apply wallpaper</string>
     <string name="error_save_pair_failed">Couldn\'t save pair</string>
     <string name="error_load_pair_failed">Couldn\'t load pair</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_contrast">Contrast</string>
+    <string name="contrast_standard">Standard</string>
+    <string name="contrast_medium">Medium</string>
+    <string name="contrast_high">High</string>
+    <string name="settings_contrast_summary_standard">Balanced colors and surfaces</string>
+    <string name="settings_contrast_summary_medium">Stronger text, outlines, and separation</string>
+    <string name="settings_contrast_summary_high">Maximum clarity for text and controls</string>
+    <string name="library_empty_subtitle">Save your favorite light and dark pairs here to switch anytime.</string>
+    <string name="action_view_license">View license</string>
+    <string name="action_hide_license">Hide license</string>
+    <string name="cd_library_empty">Empty library</string>
     <string name="error_no_wallpaper_picker">No live wallpaper picker is available on this device.</string>
 </resources>

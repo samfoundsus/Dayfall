@@ -19,12 +19,15 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -61,6 +64,8 @@ import kotlinx.coroutines.launch
 
 private enum class AppRoute {
     HOME,
+    EDITOR,
+    CROP,
     LIBRARY,
     SETTINGS,
     LICENSES,
@@ -71,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: HomeViewModel by viewModels()
     private val libraryViewModel: LibraryViewModel by viewModels()
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -87,9 +93,10 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            DayfallTheme {
-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                val libraryUiState by libraryViewModel.uiState.collectAsStateWithLifecycle()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val libraryUiState by libraryViewModel.uiState.collectAsStateWithLifecycle()
+
+            DayfallTheme(contrastLevel = uiState.contrastLevel) {
                 val snackbarHostState = remember { SnackbarHostState() }
                 val scope = rememberCoroutineScope()
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -260,152 +267,170 @@ class MainActivity : ComponentActivity() {
 
                 val cropSession = uiState.cropSession
                 val editorSession = uiState.editorSession
+                val activeRoute = when {
+                    cropSession != null -> AppRoute.CROP
+                    editorSession != null -> AppRoute.EDITOR
+                    else -> currentRoute
+                }
+                val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+                val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
 
-                when {
-                    cropSession != null -> {
-                        CropScreen(
-                            session = cropSession,
-                            onCancel = viewModel::onCropCancel,
-                            onDone = viewModel::onCropDone,
-                        )
-                    }
+                SharedTransitionLayout {
+                    AnimatedContent(
+                        targetState = activeRoute,
+                        transitionSpec = {
+                            val isCardEditorTransition =
+                                (initialState == AppRoute.HOME && targetState == AppRoute.EDITOR) ||
+                                    (initialState == AppRoute.EDITOR && targetState == AppRoute.HOME)
+                            if (isCardEditorTransition) {
+                                fadeIn(animationSpec = effectsSpec) togetherWith
+                                    fadeOut(animationSpec = effectsSpec)
+                            } else {
+                                (fadeIn(animationSpec = effectsSpec) +
+                                    scaleIn(initialScale = 0.94f, animationSpec = spatialSpec))
+                                    .togetherWith(
+                                        fadeOut(animationSpec = effectsSpec) +
+                                            scaleOut(targetScale = 0.97f, animationSpec = spatialSpec)
+                                    )
+                            }
+                        },
+                        label = "dayfall_route_transition",
+                    ) { route ->
+                        when (route) {
+                            AppRoute.CROP -> {
+                                if (cropSession != null) {
+                                    CropScreen(
+                                        session = cropSession,
+                                        onCancel = viewModel::onCropCancel,
+                                        onDone = viewModel::onCropDone,
+                                    )
+                                }
+                            }
 
-                    editorSession != null -> {
-                        SlotEditorScreen(
-                            session = editorSession,
-                            snackbarHostState = snackbarHostState,
-                            onClose = viewModel::onEditorCancel,
-                            onBlurChanged = viewModel::onEditorBlurChanged,
-                            onDimChanged = viewModel::onEditorDimChanged,
-                            onAccentChanged = viewModel::onEditorAccentChanged,
-                            onSelectBlurTool = { viewModel.onEditorToolSelected(EditorTool.BLUR) },
-                            onSelectDimTool = { viewModel.onEditorToolSelected(EditorTool.DIM) },
-                            onSelectAccentTool = { viewModel.onEditorToolSelected(EditorTool.ACCENT) },
-                            onSelectPositionTool = { viewModel.onEditorToolSelected(EditorTool.POSITION) },
-                            onSelectReplaceTool = {
-                                launchPhotoPicker(isDark = editorSession.isDark, forEditor = true)
-                            },
-                            onDone = viewModel::onEditorDone,
-                        )
-                    }
+                            AppRoute.EDITOR -> {
+                                if (editorSession != null) {
+                                    SlotEditorScreen(
+                                        session = editorSession,
+                                        snackbarHostState = snackbarHostState,
+                                        onClose = viewModel::onEditorCancel,
+                                        onBlurChanged = viewModel::onEditorBlurChanged,
+                                        onDimChanged = viewModel::onEditorDimChanged,
+                                        onAccentChanged = viewModel::onEditorAccentChanged,
+                                        onSelectBlurTool = { viewModel.onEditorToolSelected(EditorTool.BLUR) },
+                                        onSelectDimTool = { viewModel.onEditorToolSelected(EditorTool.DIM) },
+                                        onSelectAccentTool = { viewModel.onEditorToolSelected(EditorTool.ACCENT) },
+                                        onSelectPositionTool = { viewModel.onEditorToolSelected(EditorTool.POSITION) },
+                                        onSelectReplaceTool = {
+                                            launchPhotoPicker(isDark = editorSession.isDark, forEditor = true)
+                                        },
+                                        onDone = viewModel::onEditorDone,
+                                        sharedTransitionScope = this@SharedTransitionLayout,
+                                        animatedContentScope = this@AnimatedContent,
+                                    )
+                                }
+                            }
 
-                    else -> {
-                        AnimatedContent(
-                            targetState = currentRoute,
-                            transitionSpec = {
-                                val isLibraryHomeTransform =
-                                    (initialState == AppRoute.LIBRARY && targetState == AppRoute.HOME) ||
-                                        (initialState == AppRoute.HOME && targetState == AppRoute.LIBRARY)
-                                if (isLibraryHomeTransform) {
-                                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.92f, animationSpec = tween(220)))
-                                        .togetherWith(
-                                            fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180))
+                            AppRoute.LIBRARY -> {
+                                LibraryScreen(
+                                    uiState = libraryUiState,
+                                    snackbarHostState = snackbarHostState,
+                                    onNavigateBack = { currentRoute = AppRoute.HOME },
+                                    onSaveCurrentPair = ::openSavePairSheet,
+                                    onSelectPair = { pair ->
+                                        viewModel.onLoadPairIntoDraft(pair) {
+                                            currentRoute = AppRoute.HOME
+                                        }
+                                    },
+                                    onApplyPairNow = { pair ->
+                                        libraryViewModel.setApplyingPairId(pair.id)
+                                        viewModel.onApplyPairNow(pair) { _ ->
+                                            libraryViewModel.setApplyingPairId(null)
+                                            libraryViewModel.syncAppliedPairId()
+                                        }
+                                    },
+                                    onRenamePair = libraryViewModel::renamePair,
+                                    onDuplicatePair = { pair ->
+                                        libraryViewModel.duplicatePair(
+                                            pairId = pair.id,
+                                            copySuffix = getString(R.string.library_copy_suffix),
                                         )
-                                } else {
-                                    fadeIn(tween(180)).togetherWith(fadeOut(tween(150)))
-                                }
-                            },
-                            label = "dayfall_route_transition",
-                        ) { route ->
-                            when (route) {
-                                AppRoute.LIBRARY -> {
-                                    LibraryScreen(
-                                        uiState = libraryUiState,
-                                        snackbarHostState = snackbarHostState,
-                                        onNavigateBack = { currentRoute = AppRoute.HOME },
-                                        onSaveCurrentPair = ::openSavePairSheet,
-                                        onSelectPair = { pair ->
-                                            viewModel.onLoadPairIntoDraft(pair) {
-                                                currentRoute = AppRoute.HOME
-                                            }
-                                        },
-                                        onApplyPairNow = { pair ->
-                                            libraryViewModel.setApplyingPairId(pair.id)
-                                            viewModel.onApplyPairNow(pair) { _ ->
-                                                libraryViewModel.setApplyingPairId(null)
-                                                libraryViewModel.syncAppliedPairId()
-                                            }
-                                        },
-                                        onRenamePair = libraryViewModel::renamePair,
-                                        onDuplicatePair = { pair ->
-                                            libraryViewModel.duplicatePair(
-                                                pairId = pair.id,
-                                                copySuffix = getString(R.string.library_copy_suffix),
-                                            )
-                                        },
-                                        onDeletePair = libraryViewModel::requestDeletePair,
-                                    )
-                                }
+                                    },
+                                    onDeletePair = libraryViewModel::requestDeletePair,
+                                )
+                            }
 
-                                AppRoute.SETTINGS -> {
-                                    SettingsScreen(
-                                        updateState = uiState.updateState,
-                                        autoCheckUpdates = uiState.autoCheckUpdates,
-                                        parallaxEnabled = uiState.draft.parallaxEnabled,
-                                        hasUnappliedChanges = uiState.draft.hasUnappliedChanges,
-                                        savedPairCount = libraryUiState.pairCount,
-                                        libraryStorageBytes = libraryUiState.storageBytes,
-                                        snackbarHostState = snackbarHostState,
-                                        onNavigateBack = { currentRoute = AppRoute.HOME },
-                                        onOpenWallpaperScreens = ::openWallpaperScreens,
-                                        onParallaxChanged = viewModel::onParallaxChanged,
-                                        onResetDraftToLive = viewModel::onDiscardDraft,
-                                        onOpenLibrary = {
-                                            libraryViewModel.refreshLibrary()
-                                            currentRoute = AppRoute.LIBRARY
-                                        },
-                                        onClearLibrary = libraryViewModel::requestClearLibrary,
-                                        onCheckForUpdates = viewModel::checkForUpdatesManually,
-                                        onAutoCheckUpdatesChanged = viewModel::onAutoCheckUpdatesChanged,
-                                        onOpenLicenses = { currentRoute = AppRoute.LICENSES },
-                                        onOpenUrl = ::openUrlInBrowser,
-                                    )
-                                }
+                            AppRoute.SETTINGS -> {
+                                SettingsScreen(
+                                    updateState = uiState.updateState,
+                                    autoCheckUpdates = uiState.autoCheckUpdates,
+                                    contrastLevel = uiState.contrastLevel,
+                                    parallaxEnabled = uiState.draft.parallaxEnabled,
+                                    hasUnappliedChanges = uiState.draft.hasUnappliedChanges,
+                                    savedPairCount = libraryUiState.pairCount,
+                                    libraryStorageBytes = libraryUiState.storageBytes,
+                                    snackbarHostState = snackbarHostState,
+                                    onNavigateBack = { currentRoute = AppRoute.HOME },
+                                    onContrastLevelChanged = viewModel::onContrastLevelChanged,
+                                    onOpenWallpaperScreens = ::openWallpaperScreens,
+                                    onParallaxChanged = viewModel::onParallaxChanged,
+                                    onResetDraftToLive = viewModel::onDiscardDraft,
+                                    onOpenLibrary = {
+                                        libraryViewModel.refreshLibrary()
+                                        currentRoute = AppRoute.LIBRARY
+                                    },
+                                    onClearLibrary = libraryViewModel::requestClearLibrary,
+                                    onCheckForUpdates = viewModel::checkForUpdatesManually,
+                                    onAutoCheckUpdatesChanged = viewModel::onAutoCheckUpdatesChanged,
+                                    onOpenLicenses = { currentRoute = AppRoute.LICENSES },
+                                    onOpenUrl = ::openUrlInBrowser,
+                                )
+                            }
 
-                                AppRoute.LICENSES -> {
-                                    OpenSourceLicensesScreen(
-                                        onNavigateBack = { currentRoute = AppRoute.SETTINGS },
-                                    )
-                                }
+                            AppRoute.LICENSES -> {
+                                OpenSourceLicensesScreen(
+                                    onNavigateBack = { currentRoute = AppRoute.SETTINGS },
+                                )
+                            }
 
-                                AppRoute.HOME -> {
-                                    HomeScreen(
-                                        uiState = uiState,
-                                        snackbarHostState = snackbarHostState,
-                                        onModeSelected = viewModel::onModeSelected,
-                                        onEditSlot = viewModel::onOpenEditor,
-                                        onReplaceImage = { isDark ->
-                                            launchPhotoPicker(isDark = isDark, forEditor = false)
-                                        },
-                                        onRegenerateAutomatically = viewModel::onRegenerateAutomatically,
-                                        onResetWallpaper = viewModel::onResetWallpaper,
-                                        onAutoStyleSelected = viewModel::onAutoStyleSelected,
-                                        onAutoStrengthChanged = viewModel::onAutoStrengthChanged,
-                                        onAutoStrengthChangeFinished = viewModel::onAutoStrengthChangeFinished,
-                                        onDiscardChanges = viewModel::onDiscardDraft,
-                                        onSavePairClick = ::openSavePairSheet,
-                                        onOpenLibrary = {
-                                            libraryViewModel.refreshLibrary()
-                                            currentRoute = AppRoute.LIBRARY
-                                        },
-                                        onOpenSettings = {
-                                            libraryViewModel.refreshLibrary()
-                                            currentRoute = AppRoute.SETTINGS
-                                        },
-                                        onApplyClick = {
-                                            viewModel.onApplyDraft {
-                                                libraryViewModel.syncAppliedPairId()
-                                            }
-                                        },
-                                        onSetWallpaperClick = {
-                                            viewModel.onSetWallpaperRequested {
-                                                libraryViewModel.syncAppliedPairId()
-                                                openWallpaperScreens()
-                                            }
-                                        },
-                                        onChangeScreensClick = ::openWallpaperScreens,
-                                    )
-                                }
+                            AppRoute.HOME -> {
+                                HomeScreen(
+                                    uiState = uiState,
+                                    snackbarHostState = snackbarHostState,
+                                    onModeSelected = viewModel::onModeSelected,
+                                    onEditSlot = viewModel::onOpenEditor,
+                                    onReplaceImage = { isDark ->
+                                        launchPhotoPicker(isDark = isDark, forEditor = false)
+                                    },
+                                    onRegenerateAutomatically = viewModel::onRegenerateAutomatically,
+                                    onResetWallpaper = viewModel::onResetWallpaper,
+                                    onAutoStyleSelected = viewModel::onAutoStyleSelected,
+                                    onAutoStrengthChanged = viewModel::onAutoStrengthChanged,
+                                    onAutoStrengthChangeFinished = viewModel::onAutoStrengthChangeFinished,
+                                    onDiscardChanges = viewModel::onDiscardDraft,
+                                    onSavePairClick = ::openSavePairSheet,
+                                    onOpenLibrary = {
+                                        libraryViewModel.refreshLibrary()
+                                        currentRoute = AppRoute.LIBRARY
+                                    },
+                                    onOpenSettings = {
+                                        libraryViewModel.refreshLibrary()
+                                        currentRoute = AppRoute.SETTINGS
+                                    },
+                                    onApplyClick = {
+                                        viewModel.onApplyDraft {
+                                            libraryViewModel.syncAppliedPairId()
+                                        }
+                                    },
+                                    onSetWallpaperClick = {
+                                        viewModel.onSetWallpaperRequested {
+                                            libraryViewModel.syncAppliedPairId()
+                                            openWallpaperScreens()
+                                        }
+                                    },
+                                    onChangeScreensClick = ::openWallpaperScreens,
+                                    sharedTransitionScope = this@SharedTransitionLayout,
+                                    animatedContentScope = this@AnimatedContent,
+                                )
                             }
                         }
                     }

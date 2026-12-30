@@ -3,22 +3,26 @@ package com.samfoundsus.dayfall.ui.library
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -33,13 +37,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.samfoundsus.dayfall.data.LibraryRepository
+import com.samfoundsus.dayfall.ui.components.ExpressiveWavyProgressBar
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalLayoutApi::class,
+)
 @Composable
 fun SavePairBottomSheet(
     sheetStateModel: SavePairSheetState,
@@ -50,6 +61,7 @@ fun SavePairBottomSheet(
     onOpenLibrary: () -> Unit,
 ) {
     val modalState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
     var updateExistingSelected by remember(sheetStateModel) {
         mutableStateOf(sheetStateModel.canUpdateExisting)
     }
@@ -62,6 +74,7 @@ fun SavePairBottomSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!isSaving) onDismiss() },
         sheetState = modalState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Box(
@@ -81,18 +94,20 @@ fun SavePairBottomSheet(
             ) {
                 Text(
                     text = stringResource(R.string.save_pair_sheet_title),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
 
                 if (sheetStateModel.canUpdateExisting && sheetStateModel.existingPairName != null) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         FilterChip(
                             selected = updateExistingSelected,
                             onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.ToggleOn)
                                 updateExistingSelected = true
                                 nameText = sheetStateModel.existingPairName
                             },
@@ -102,7 +117,7 @@ fun SavePairBottomSheet(
                                         R.string.action_update_pair_named,
                                         sheetStateModel.existingPairName,
                                     ),
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelLargeEmphasized,
                                 )
                             },
                             leadingIcon = if (updateExistingSelected) {
@@ -116,12 +131,16 @@ fun SavePairBottomSheet(
                             } else {
                                 null
                             },
-                            modifier = Modifier.testTag("save_mode_update_chip"),
+                            shape = FilterChipDefaults.shape,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("save_mode_update_chip"),
                         )
 
                         FilterChip(
                             selected = !updateExistingSelected,
                             onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.ToggleOn)
                                 updateExistingSelected = false
                                 if (nameText == sheetStateModel.existingPairName) {
                                     nameText = ""
@@ -130,7 +149,7 @@ fun SavePairBottomSheet(
                             label = {
                                 Text(
                                     text = stringResource(R.string.action_save_as_new),
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelLargeEmphasized,
                                 )
                             },
                             leadingIcon = if (!updateExistingSelected) {
@@ -144,7 +163,10 @@ fun SavePairBottomSheet(
                             } else {
                                 null
                             },
-                            modifier = Modifier.testTag("save_mode_new_chip"),
+                            shape = FilterChipDefaults.shape,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("save_mode_new_chip"),
                         )
                     }
                 }
@@ -165,6 +187,7 @@ fun SavePairBottomSheet(
                         onValueChange = { if (it.length <= 48) nameText = it },
                         singleLine = true,
                         enabled = !isSaving,
+                        shape = RoundedCornerShape(16.dp),
                         label = {
                             Text(
                                 text = stringResource(R.string.label_pair_name),
@@ -177,6 +200,10 @@ fun SavePairBottomSheet(
                     )
                 }
 
+                if (isSaving) {
+                    ExpressiveWavyProgressBar(modifier = Modifier.fillMaxWidth())
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -185,13 +212,14 @@ fun SavePairBottomSheet(
                     TextButton(
                         onClick = onDismiss,
                         enabled = !isSaving,
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("save_pair_cancel_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.action_cancel),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
 
@@ -201,19 +229,20 @@ fun SavePairBottomSheet(
                                 onDismiss()
                                 onOpenLibrary()
                             },
-                            shape = CircleShape,
+                            shapes = ButtonDefaults.shapes(),
                             modifier = Modifier
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("save_open_library_button"),
                         ) {
                             Text(
                                 text = stringResource(R.string.action_open_library),
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLargeEmphasized,
                             )
                         }
                     } else {
                         Button(
                             onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                                 val existingId = sheetStateModel.existingPairId
                                 if (updateExistingSelected && existingId != null) {
                                     onUpdateExisting(existingId, nameText)
@@ -222,23 +251,15 @@ fun SavePairBottomSheet(
                                 }
                             },
                             enabled = !isSaving,
-                            shape = CircleShape,
+                            shapes = ButtonDefaults.shapes(),
                             modifier = Modifier
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("save_pair_confirm_button"),
                         ) {
-                            if (isSaving) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                            } else {
-                                Text(
-                                    text = stringResource(R.string.action_save),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
+                            Text(
+                                text = stringResource(R.string.action_save),
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                            )
                         }
                     }
                 }
@@ -247,7 +268,7 @@ fun SavePairBottomSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RenamePairBottomSheet(
     initialName: String,
@@ -255,11 +276,13 @@ fun RenamePairBottomSheet(
     onConfirm: (String) -> Unit,
 ) {
     val modalState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
     var nameText by remember(initialName) { mutableStateOf(initialName) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = modalState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Box(
@@ -279,7 +302,7 @@ fun RenamePairBottomSheet(
             ) {
                 Text(
                     text = stringResource(R.string.rename_pair_sheet_title),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
 
@@ -287,6 +310,7 @@ fun RenamePairBottomSheet(
                     value = nameText,
                     onValueChange = { if (it.length <= 48) nameText = it },
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     label = {
                         Text(
                             text = stringResource(R.string.label_pair_name),
@@ -305,27 +329,31 @@ fun RenamePairBottomSheet(
                 ) {
                     TextButton(
                         onClick = onDismiss,
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("rename_pair_cancel_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.action_cancel),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
 
                     Button(
-                        onClick = { onConfirm(nameText.trim()) },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onConfirm(nameText.trim())
+                        },
                         enabled = nameText.isNotBlank(),
-                        shape = CircleShape,
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("rename_pair_confirm_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.action_save),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
                 }

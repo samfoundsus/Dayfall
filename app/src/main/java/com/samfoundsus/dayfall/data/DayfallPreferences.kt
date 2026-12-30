@@ -13,6 +13,12 @@ enum class AutoStyle {
     FLIP,
 }
 
+enum class ContrastLevel {
+    STANDARD,
+    MEDIUM,
+    HIGH,
+}
+
 enum class SlotOrigin {
     PLACEHOLDER,
     CUSTOM,
@@ -104,6 +110,16 @@ class DayfallPreferences(context: Context) {
                 if (value.isNullOrBlank()) remove(KEY_APPLIED_PAIR_ID)
                 else putString(KEY_APPLIED_PAIR_ID, value)
             }.apply()
+        }
+
+    var contrastLevel: ContrastLevel
+        get() {
+            val stored = prefs.getString(KEY_CONTRAST_LEVEL, ContrastLevel.STANDARD.name)
+            return runCatching { ContrastLevel.valueOf(stored ?: ContrastLevel.STANDARD.name) }
+                .getOrDefault(ContrastLevel.STANDARD)
+        }
+        set(value) {
+            prefs.edit().putString(KEY_CONTRAST_LEVEL, value.name).apply()
         }
 
     fun shouldRunAutomaticUpdateCheck(nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -237,6 +253,7 @@ class DayfallPreferences(context: Context) {
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
         private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
         private const val KEY_APPLIED_PAIR_ID = "applied_pair_id"
+        private const val KEY_CONTRAST_LEVEL = "contrast_level"
 
         private const val KEY_LEGACY_MODE = "wallpaper_mode"
         private const val KEY_LEGACY_AUTO_SOURCE_IS_DARK = "auto_source_is_dark"

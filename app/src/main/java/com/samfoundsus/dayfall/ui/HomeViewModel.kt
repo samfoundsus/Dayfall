@@ -13,6 +13,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.samfoundsus.dayfall.data.AutoStyle
+import com.samfoundsus.dayfall.data.ContrastLevel
 import com.samfoundsus.dayfall.data.DayfallPreferences
 import com.samfoundsus.dayfall.data.DiscardUndoBackup
 import com.samfoundsus.dayfall.data.DraftRepository
@@ -114,6 +115,7 @@ data class HomeUiState(
     val shareImportSession: ShareImportSession? = null,
     val updateState: UpdateUiState = UpdateUiState.Idle,
     val autoCheckUpdates: Boolean = true,
+    val contrastLevel: ContrastLevel = ContrastLevel.STANDARD,
 ) {
     val showLockScreenPrompt: Boolean
         get() = isDayfallActive && isLockScreenDayfall == false
@@ -134,7 +136,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(
         readSystemStatus(
-            HomeUiState(autoCheckUpdates = preferences.autoCheckUpdates)
+            HomeUiState(
+                autoCheckUpdates = preferences.autoCheckUpdates,
+                contrastLevel = preferences.contrastLevel,
+            )
         )
     )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -709,6 +714,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun onAutoCheckUpdatesChanged(enabled: Boolean) {
         preferences.autoCheckUpdates = enabled
         _uiState.update { it.copy(autoCheckUpdates = enabled) }
+    }
+
+    fun onContrastLevelChanged(level: ContrastLevel) {
+        if (_uiState.value.contrastLevel == level) return
+        preferences.contrastLevel = level
+        _uiState.update { it.copy(contrastLevel = level) }
     }
 
     fun onSetWallpaperRequested(onReadyToLaunchPicker: () -> Unit) {

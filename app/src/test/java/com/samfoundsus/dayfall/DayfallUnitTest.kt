@@ -2,6 +2,7 @@ package com.samfoundsus.dayfall
 
 import com.samfoundsus.dayfall.data.AccentColors
 import com.samfoundsus.dayfall.data.AutoStyle
+import com.samfoundsus.dayfall.data.ContrastLevel
 import com.samfoundsus.dayfall.data.DetectedSlotRole
 import com.samfoundsus.dayfall.data.DraftState
 import com.samfoundsus.dayfall.data.LibraryRepository
@@ -20,6 +21,10 @@ import com.samfoundsus.dayfall.service.ParallaxMath
 import com.samfoundsus.dayfall.ui.clampCropOffset
 import com.samfoundsus.dayfall.ui.computeBaseFillScale
 import com.samfoundsus.dayfall.ui.computeInitialCropTransform
+import com.samfoundsus.dayfall.ui.theme.ExpressiveDarkColorScheme
+import com.samfoundsus.dayfall.ui.theme.ExpressiveLightColorScheme
+import com.samfoundsus.dayfall.ui.theme.applyContrastLevel
+import com.samfoundsus.dayfall.ui.theme.contrastRatio
 import com.samfoundsus.dayfall.update.UpdateChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -469,5 +474,107 @@ class DayfallUnitTest {
         assertEquals(51, WallpaperPipeline.dimAlpha(20))
         assertEquals(102, WallpaperPipeline.dimAlpha(40))
         assertEquals(102, WallpaperPipeline.dimAlpha(80))
+    }
+
+    @Test
+    fun `expressive fallback color schemes meet WCAG text and outline contrast targets`() {
+        val schemes = listOf(
+            "light" to (ExpressiveLightColorScheme to false),
+            "dark" to (ExpressiveDarkColorScheme to true),
+        )
+        for ((modeName, pair) in schemes) {
+            val (base, isDark) = pair
+            for (level in ContrastLevel.entries) {
+                val scheme = applyContrastLevel(base, isDark = isDark, contrastLevel = level)
+                val label = "$modeName/$level"
+
+                val surfaces = listOf(
+                    "background" to scheme.background,
+                    "surface" to scheme.surface,
+                    "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+                    "surfaceContainerLow" to scheme.surfaceContainerLow,
+                    "surfaceContainer" to scheme.surfaceContainer,
+                    "surfaceContainerHigh" to scheme.surfaceContainerHigh,
+                    "surfaceContainerHighest" to scheme.surfaceContainerHighest,
+                )
+
+                for ((surfaceName, surfaceColor) in surfaces) {
+                    val onSurfaceRatio = contrastRatio(scheme.onSurface, surfaceColor)
+                    assertTrue(
+                        "$label onSurface on $surfaceName must be >= 4.5, got $onSurfaceRatio",
+                        onSurfaceRatio >= 4.5,
+                    )
+                    val onSurfaceVariantRatio = contrastRatio(scheme.onSurfaceVariant, surfaceColor)
+                    assertTrue(
+                        "$label onSurfaceVariant on $surfaceName must be >= 4.5, got $onSurfaceVariantRatio",
+                        onSurfaceVariantRatio >= 4.5,
+                    )
+                    val outlineRatio = contrastRatio(scheme.outline, surfaceColor)
+                    assertTrue(
+                        "$label outline on $surfaceName must be >= 3.0, got $outlineRatio",
+                        outlineRatio >= 3.0,
+                    )
+                    val outlineVariantRatio = contrastRatio(scheme.outlineVariant, surfaceColor)
+                    assertTrue(
+                        "$label outlineVariant on $surfaceName must be >= 3.0, got $outlineVariantRatio",
+                        outlineVariantRatio >= 3.0,
+                    )
+                }
+
+                assertTrue(
+                    "$label onPrimary/primary must be >= 4.5",
+                    contrastRatio(scheme.onPrimary, scheme.primary) >= 4.5,
+                )
+                assertTrue(
+                    "$label onPrimaryContainer/primaryContainer must be >= 4.5",
+                    contrastRatio(scheme.onPrimaryContainer, scheme.primaryContainer) >= 4.5,
+                )
+                assertTrue(
+                    "$label onSecondary/secondary must be >= 4.5",
+                    contrastRatio(scheme.onSecondary, scheme.secondary) >= 4.5,
+                )
+                assertTrue(
+                    "$label onSecondaryContainer/secondaryContainer must be >= 4.5",
+                    contrastRatio(scheme.onSecondaryContainer, scheme.secondaryContainer) >= 4.5,
+                )
+                assertTrue(
+                    "$label onTertiary/tertiary must be >= 4.5",
+                    contrastRatio(scheme.onTertiary, scheme.tertiary) >= 4.5,
+                )
+                assertTrue(
+                    "$label onTertiaryContainer/tertiaryContainer must be >= 4.5",
+                    contrastRatio(scheme.onTertiaryContainer, scheme.tertiaryContainer) >= 4.5,
+                )
+                assertTrue(
+                    "$label onError/error must be >= 4.5",
+                    contrastRatio(scheme.onError, scheme.error) >= 4.5,
+                )
+                assertTrue(
+                    "$label onErrorContainer/errorContainer must be >= 4.5",
+                    contrastRatio(scheme.onErrorContainer, scheme.errorContainer) >= 4.5,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `applyContrastLevel strengthens text and outline contrast monotonically`() {
+        for ((base, isDark) in listOf(ExpressiveLightColorScheme to false, ExpressiveDarkColorScheme to true)) {
+            val std = applyContrastLevel(base, isDark, ContrastLevel.STANDARD)
+            val med = applyContrastLevel(base, isDark, ContrastLevel.MEDIUM)
+            val high = applyContrastLevel(base, isDark, ContrastLevel.HIGH)
+
+            val stdText = contrastRatio(std.onSurfaceVariant, std.surfaceContainerHighest)
+            val medText = contrastRatio(med.onSurfaceVariant, med.surfaceContainerHighest)
+            val highText = contrastRatio(high.onSurfaceVariant, high.surfaceContainerHighest)
+            assertTrue("Expected text contrast $stdText <= $medText <= $highText", stdText <= medText && medText <= highText)
+            assertTrue("Expected high contrast text > std contrast text", highText > stdText)
+
+            val stdOutline = contrastRatio(std.outline, std.surfaceContainerHighest)
+            val medOutline = contrastRatio(med.outline, med.surfaceContainerHighest)
+            val highOutline = contrastRatio(high.outline, high.surfaceContainerHighest)
+            assertTrue("Expected outline contrast $stdOutline <= $medOutline <= $highOutline", stdOutline <= medOutline && medOutline <= highOutline)
+            assertTrue("Expected high contrast outline > std contrast outline", highOutline > stdOutline)
+        }
     }
 }

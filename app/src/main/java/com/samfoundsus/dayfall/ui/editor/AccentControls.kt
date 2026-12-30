@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,13 +18,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,8 +32,11 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -55,7 +60,9 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -66,11 +73,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.animateDpAsState
 import com.example.R
 import com.samfoundsus.dayfall.data.AccentColors
 import com.samfoundsus.dayfall.data.AccentSwatch
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AccentToolPanel(
     selectedAccentArgb: Int?,
@@ -80,6 +89,7 @@ internal fun AccentToolPanel(
     onOpenMoreColors: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptic = LocalHapticFeedback.current
     val inlineSwatches = remember {
         AccentColors.CURATED_SWATCHES.take(AccentColors.INLINE_SWATCH_COUNT)
     }
@@ -98,7 +108,7 @@ internal fun AccentToolPanel(
         ) {
             Text(
                 text = stringResource(R.string.tool_accent),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
@@ -127,12 +137,15 @@ internal fun AccentToolPanel(
         ) {
             FilterChip(
                 selected = selectedAccentArgb == null,
-                onClick = { onAccentSelected(null) },
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.ToggleOn)
+                    onAccentSelected(null)
+                },
                 enabled = enabled,
                 label = {
                     Text(
                         text = stringResource(R.string.label_auto),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 },
                 leadingIcon = if (selectedAccentArgb == null) {
@@ -146,7 +159,9 @@ internal fun AccentToolPanel(
                 } else {
                     null
                 },
+                shape = FilterChipDefaults.shape,
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .padding(end = 4.dp)
                     .testTag("accent_auto_chip"),
             )
@@ -158,7 +173,10 @@ internal fun AccentToolPanel(
                     enabled = enabled,
                     contentDesc = swatch.name,
                     circleSize = 36.dp,
-                    onClick = { onAccentSelected(swatch.argb) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        onAccentSelected(swatch.argb)
+                    },
                     testTag = "accent_swatch_$index",
                 )
             }
@@ -184,7 +202,7 @@ internal fun AccentToolPanel(
                 label = {
                     Text(
                         text = stringResource(R.string.action_more),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 },
                 leadingIcon = {
@@ -194,7 +212,9 @@ internal fun AccentToolPanel(
                         modifier = Modifier.size(18.dp),
                     )
                 },
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .padding(start = 4.dp)
                     .testTag("accent_more_chip"),
             )
@@ -209,7 +229,7 @@ internal fun AccentToolPanel(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AccentColorsSheet(
     selectedAccentArgb: Int?,
@@ -219,6 +239,7 @@ internal fun AccentColorsSheet(
     onOpenCustomPicker: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
     val isPresetSelected = selectedAccentArgb != null &&
         AccentColors.CURATED_SWATCHES.any { it.argb == selectedAccentArgb }
     val customSelectedArgb = if (selectedAccentArgb != null && !isPresetSelected) {
@@ -236,6 +257,7 @@ internal fun AccentColorsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -261,7 +283,7 @@ internal fun AccentColorsSheet(
                 ) {
                     Text(
                         text = stringResource(R.string.accent_colors_sheet_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.testTag("accent_sheet_title"),
                     )
@@ -277,13 +299,14 @@ internal fun AccentColorsSheet(
                 FilterChip(
                     selected = selectedAccentArgb == null,
                     onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ToggleOn)
                         onAccentSelected(null)
                         onDismiss()
                     },
                     label = {
                         Text(
                             text = stringResource(R.string.label_auto),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     },
                     leadingIcon = if (selectedAccentArgb == null) {
@@ -297,7 +320,10 @@ internal fun AccentColorsSheet(
                     } else {
                         null
                     },
-                    modifier = Modifier.testTag("accent_sheet_auto_chip"),
+                    shape = FilterChipDefaults.shape,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("accent_sheet_auto_chip"),
                 )
 
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -326,6 +352,7 @@ internal fun AccentColorsSheet(
                                             circleSize = swatchSize,
                                             touchSize = swatchSize.coerceAtLeast(48.dp),
                                             onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                                 onAccentSelected(swatch.argb)
                                                 onDismiss()
                                             },
@@ -386,6 +413,7 @@ internal fun AccentPalettePreviewChip(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ColorSwatchButton(
     argb: Int,
@@ -397,6 +425,18 @@ private fun ColorSwatchButton(
     onClick: () -> Unit,
     testTag: String,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val cornerRadius by animateDpAsState(
+        targetValue = when {
+            pressed -> 10.dp
+            selected -> 14.dp
+            else -> circleSize / 2f
+        },
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "swatch_corner",
+    )
+    val swatchShape = RoundedCornerShape(cornerRadius)
     val borderColor = if (selected) {
         MaterialTheme.colorScheme.onSurface
     } else {
@@ -412,8 +452,10 @@ private fun ColorSwatchButton(
     Box(
         modifier = Modifier
             .size(touchSize)
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(
+                interactionSource = interactionSource,
+                indication = null,
                 enabled = enabled,
                 role = Role.RadioButton,
                 onClick = onClick,
@@ -425,9 +467,9 @@ private fun ColorSwatchButton(
         Box(
             modifier = Modifier
                 .size(circleSize)
-                .clip(CircleShape)
+                .clip(swatchShape)
                 .background(Color(argb))
-                .border(borderWidth, borderColor, CircleShape),
+                .border(borderWidth, borderColor, swatchShape),
             contentAlignment = Alignment.Center,
         ) {
             if (selected) {
@@ -442,6 +484,7 @@ private fun ColorSwatchButton(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CustomAccentSwatchButton(
     customArgb: Int?,
@@ -451,6 +494,18 @@ private fun CustomAccentSwatchButton(
     onClick: () -> Unit,
     testTag: String,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val cornerRadius by animateDpAsState(
+        targetValue = when {
+            pressed -> 10.dp
+            customArgb != null -> 14.dp
+            else -> circleSize / 2f
+        },
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "custom_swatch_corner",
+    )
+    val swatchShape = RoundedCornerShape(cornerRadius)
     val fillColor = customArgb?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceContainerHigh
     val borderColor = if (customArgb != null) {
         MaterialTheme.colorScheme.onSurface
@@ -468,8 +523,10 @@ private fun CustomAccentSwatchButton(
     Box(
         modifier = Modifier
             .size(touchSize)
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(
+                interactionSource = interactionSource,
+                indication = null,
                 enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
@@ -481,9 +538,9 @@ private fun CustomAccentSwatchButton(
         Box(
             modifier = Modifier
                 .size(circleSize)
-                .clip(CircleShape)
+                .clip(swatchShape)
                 .background(fillColor)
-                .border(borderWidth, borderColor, CircleShape),
+                .border(borderWidth, borderColor, swatchShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -496,7 +553,7 @@ private fun CustomAccentSwatchButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun CustomColorPickerSheet(
     initialArgb: Int?,
@@ -505,6 +562,7 @@ internal fun CustomColorPickerSheet(
     onConfirm: (Int) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
     val startArgb = initialArgb ?: AccentColors.CURATED_SWATCHES.first().argb
     val startHsl = remember(startArgb) { AccentColors.rgbToHsl(startArgb) }
 
@@ -519,6 +577,7 @@ internal fun CustomColorPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Box(
@@ -543,7 +602,7 @@ internal fun CustomColorPickerSheet(
                 ) {
                     Text(
                         text = stringResource(R.string.accent_custom_title),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLargeEmphasized,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     AccentPalettePreviewChip(
@@ -584,26 +643,30 @@ internal fun CustomColorPickerSheet(
                 ) {
                     TextButton(
                         onClick = onDismiss,
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("custom_picker_cancel_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.action_cancel),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
 
                     Button(
-                        onClick = { onConfirm(currentArgb) },
-                        shape = CircleShape,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onConfirm(currentArgb)
+                        },
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("custom_picker_done_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.action_done),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
                 }
@@ -621,7 +684,7 @@ private fun SaturationLightnessSquare(
     onPositionChanged: (Float, Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(20.dp)
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
 
     Canvas(
