@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -139,13 +140,15 @@ fun CropScreen(
                             onClick = onCancel,
                             enabled = !session.isSaving,
                             shapes = ButtonDefaults.shapes(),
+                            contentPadding = ButtonDefaults.SmallContentPadding,
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = ButtonDefaults.MinHeight)
                                 .testTag("crop_cancel_button"),
                         ) {
                             Text(
                                 text = stringResource(R.string.action_cancel),
-                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         }
 
@@ -165,14 +168,15 @@ fun CropScreen(
                             },
                             enabled = !session.isSaving && frameSize.width > 0 && frameSize.height > 0,
                             shapes = ButtonDefaults.shapes(),
-                            contentPadding = ButtonDefaults.LargeContentPadding,
+                            contentPadding = ButtonDefaults.SmallContentPadding,
                             modifier = Modifier
-                                .heightIn(min = 52.dp)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = ButtonDefaults.MinHeight)
                                 .testTag("crop_done_button"),
                         ) {
                             Text(
                                 text = stringResource(R.string.action_done),
-                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         }
                     }

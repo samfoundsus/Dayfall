@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -41,11 +42,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -375,13 +378,16 @@ fun SettingsScreen(
                                     TextButton(
                                         onClick = { onOpenUrl(updateState.release.apkDownloadUrl) },
                                         shapes = ButtonDefaults.shapes(),
+                                        contentPadding = ButtonDefaults.SmallContentPadding,
                                         modifier = Modifier
-                                            .heightIn(min = 48.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .heightIn(min = ButtonDefaults.MinHeight)
                                             .testTag("settings_update_button"),
                                     ) {
                                         Text(
                                             text = stringResource(R.string.action_update),
-                                            style = MaterialTheme.typography.labelLargeEmphasized,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
                                         )
                                     }
                                 }
@@ -514,6 +520,7 @@ private fun ContrastSelector(
         ContrastLevel.HIGH to stringResource(R.string.contrast_high),
     )
 
+    val showCheckIcon = LocalDensity.current.fontScale < 1.5f
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -536,13 +543,15 @@ private fun ContrastSelector(
                     checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
+                contentPadding = PaddingValues(horizontal = if (showCheckIcon) 6.dp else 4.dp, vertical = 0.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = ToggleButtonDefaults.MinHeight)
                     .semantics { role = Role.RadioButton }
                     .testTag("contrast_option_${level.name.lowercase()}"),
             ) {
-                if (checked) {
+                if (checked && showCheckIcon) {
                     Icon(
                         imageVector = Icons.Outlined.Check,
                         contentDescription = null,
@@ -552,12 +561,9 @@ private fun ContrastSelector(
                 }
                 Text(
                     text = label,
-                    style = if (checked) {
-                        MaterialTheme.typography.labelLargeEmphasized
-                    } else {
-                        MaterialTheme.typography.labelLarge
-                    },
+                    style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

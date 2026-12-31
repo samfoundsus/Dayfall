@@ -121,7 +121,7 @@
     <string name="error_load_pair_failed">Couldn\'t load pair</string>
     <string name="settings_section_appearance">Appearance</string>
     <string name="settings_contrast">Contrast</string>
-    <string name="contrast_standard">Standard</string>
+    <string name="contrast_standard">Default</string>
     <string name="contrast_medium">Medium</string>
     <string name="contrast_high">High</string>
     <string name="settings_contrast_summary_standard">Balanced colors and surfaces</string>

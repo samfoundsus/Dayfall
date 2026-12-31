@@ -2,8 +2,10 @@ package com.samfoundsus.dayfall.ui.components
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -16,6 +18,9 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -164,6 +169,7 @@ fun ExpressiveWavyProgressBar(
 /**
  * Expressive rounded snackbar host styled with theme color roles.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveSnackbarHost(
     hostState: SnackbarHostState,
@@ -173,13 +179,41 @@ fun ExpressiveSnackbarHost(
         hostState = hostState,
         modifier = modifier,
     ) { data ->
+        val actionLabel = data.visuals.actionLabel
         Snackbar(
-            snackbarData = data,
             shape = MaterialTheme.shapes.medium,
             containerColor = MaterialTheme.colorScheme.inverseSurface,
             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            actionColor = MaterialTheme.colorScheme.inversePrimary,
+            actionContentColor = MaterialTheme.colorScheme.inversePrimary,
+            action = if (actionLabel != null) {
+                {
+                    TextButton(
+                        onClick = { data.performAction() },
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.SmallContentPadding,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.inversePrimary,
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = ButtonDefaults.MinHeight),
+                    ) {
+                        Text(
+                            text = actionLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            } else {
+                null
+            },
             modifier = Modifier.padding(horizontal = 4.dp),
-        )
+        ) {
+            Text(
+                text = data.visuals.message,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
     }
 }

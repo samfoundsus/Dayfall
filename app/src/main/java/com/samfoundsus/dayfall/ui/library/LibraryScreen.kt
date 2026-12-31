@@ -55,6 +55,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -272,14 +273,15 @@ private fun LibraryEmptyState(
         Button(
             onClick = onSaveCurrentPair,
             shapes = ButtonDefaults.shapes(),
-            contentPadding = ButtonDefaults.LargeContentPadding,
+            contentPadding = ButtonDefaults.ContentPadding,
             modifier = Modifier
-                .heightIn(min = 52.dp)
+                .minimumInteractiveComponentSize()
+                .heightIn(min = ButtonDefaults.MinHeight)
                 .testTag("library_save_current_button"),
         ) {
             Text(
                 text = stringResource(R.string.action_save_current_pair),
-                style = MaterialTheme.typography.labelLargeEmphasized,
+                style = MaterialTheme.typography.labelLarge,
             )
         }
     }

@@ -62,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -154,14 +155,15 @@ fun HomeScreen(
                             },
                             enabled = !uiState.isApplying,
                             shapes = ButtonDefaults.shapes(),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            contentPadding = ButtonDefaults.SmallContentPadding,
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = ButtonDefaults.MinHeight)
                                 .testTag("discard_button"),
                         ) {
                             Text(
                                 text = stringResource(R.string.action_discard),
-                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1,
                             )
                         }
@@ -171,9 +173,10 @@ fun HomeScreen(
                         onClick = onSavePairClick,
                         enabled = !uiState.isApplying,
                         shapes = ButtonDefaults.shapes(),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        contentPadding = ButtonDefaults.SmallContentPadding,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = ButtonDefaults.MinHeight)
                             .testTag("save_pair_button"),
                     ) {
                         Icon(
@@ -184,7 +187,7 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = stringResource(R.string.action_save),
-                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                         )
                     }
@@ -401,9 +404,11 @@ private fun ModeSelector(
                     checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
+                contentPadding = ToggleButtonDefaults.contentPaddingFor(ToggleButtonDefaults.MinHeight),
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = ToggleButtonDefaults.MinHeight)
                     .semantics { role = Role.RadioButton }
                     .testTag(
                         if (mode == WallpaperMode.TWO_IMAGES) {
@@ -423,11 +428,7 @@ private fun ModeSelector(
                 }
                 Text(
                     text = label,
-                    style = if (checked) {
-                        MaterialTheme.typography.labelLargeEmphasized
-                    } else {
-                        MaterialTheme.typography.labelLarge
-                    },
+                    style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -464,7 +465,7 @@ private fun AutoModeControls(
                 )
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     StyleChip(
@@ -560,11 +561,8 @@ private fun StyleChip(
         label = {
             Text(
                 text = label,
-                style = if (selected) {
-                    MaterialTheme.typography.labelLargeEmphasized
-                } else {
-                    MaterialTheme.typography.labelLarge
-                },
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
             )
         },
         leadingIcon = if (selected) {
@@ -572,14 +570,15 @@ private fun StyleChip(
                 Icon(
                     imageVector = Icons.Outlined.Check,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         } else {
             null
         },
         modifier = Modifier
-            .heightIn(min = 48.dp)
+            .minimumInteractiveComponentSize()
+            .heightIn(min = FilterChipDefaults.Height)
             .testTag(testTag),
     )
 }
@@ -901,13 +900,15 @@ private fun HomeBottomAction(
                     TextButton(
                         onClick = onChangeScreensClick,
                         shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.SmallContentPadding,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = ButtonDefaults.MinHeight)
                             .testTag("use_on_lock_screen_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.action_use_on_lock_screen),
-                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }
@@ -916,7 +917,8 @@ private fun HomeBottomAction(
             val buttonModifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 568.dp)
-                .heightIn(min = ButtonDefaults.MediumContainerHeight)
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 48.dp)
                 .testTag("set_wallpaper_button")
 
             when {
@@ -925,12 +927,12 @@ private fun HomeBottomAction(
                         onClick = onSetWallpaperClick,
                         enabled = !isApplying,
                         shapes = ButtonDefaults.shapes(),
-                        contentPadding = ButtonDefaults.LargeContentPadding,
+                        contentPadding = ButtonDefaults.ContentPadding,
                         modifier = buttonModifier,
                     ) {
                         Text(
                             text = stringResource(R.string.action_set_wallpaper),
-                            style = MaterialTheme.typography.titleMediumEmphasized,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }
@@ -940,12 +942,12 @@ private fun HomeBottomAction(
                         onClick = onApplyClick,
                         enabled = !isApplying,
                         shapes = ButtonDefaults.shapes(),
-                        contentPadding = ButtonDefaults.LargeContentPadding,
+                        contentPadding = ButtonDefaults.ContentPadding,
                         modifier = buttonModifier,
                     ) {
                         Text(
                             text = stringResource(R.string.action_apply),
-                            style = MaterialTheme.typography.titleMediumEmphasized,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }
@@ -955,7 +957,7 @@ private fun HomeBottomAction(
                         onClick = {},
                         enabled = false,
                         shapes = ButtonDefaults.shapes(),
-                        contentPadding = ButtonDefaults.LargeContentPadding,
+                        contentPadding = ButtonDefaults.ContentPadding,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -964,7 +966,7 @@ private fun HomeBottomAction(
                     ) {
                         Text(
                             text = stringResource(R.string.action_wallpaper_active),
-                            style = MaterialTheme.typography.titleMediumEmphasized,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }
@@ -974,13 +976,15 @@ private fun HomeBottomAction(
                 TextButton(
                     onClick = onChangeScreensClick,
                     shapes = ButtonDefaults.shapes(),
+                    contentPadding = ButtonDefaults.SmallContentPadding,
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = ButtonDefaults.MinHeight)
                         .testTag("change_screens_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.action_change_screens),
-                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        style = MaterialTheme.typography.labelLarge,
                     )
                 }
             }

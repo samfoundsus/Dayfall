@@ -29,6 +29,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -117,7 +118,7 @@ fun SavePairBottomSheet(
                                         R.string.action_update_pair_named,
                                         sheetStateModel.existingPairName,
                                     ),
-                                    style = MaterialTheme.typography.labelLargeEmphasized,
+                                    style = MaterialTheme.typography.labelMedium,
                                 )
                             },
                             leadingIcon = if (updateExistingSelected) {
@@ -125,7 +126,7 @@ fun SavePairBottomSheet(
                                     Icon(
                                         imageVector = Icons.Outlined.Check,
                                         contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
                             } else {
@@ -133,7 +134,8 @@ fun SavePairBottomSheet(
                             },
                             shape = FilterChipDefaults.shape,
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = FilterChipDefaults.Height)
                                 .testTag("save_mode_update_chip"),
                         )
 
@@ -149,7 +151,7 @@ fun SavePairBottomSheet(
                             label = {
                                 Text(
                                     text = stringResource(R.string.action_save_as_new),
-                                    style = MaterialTheme.typography.labelLargeEmphasized,
+                                    style = MaterialTheme.typography.labelMedium,
                                 )
                             },
                             leadingIcon = if (!updateExistingSelected) {
@@ -157,7 +159,7 @@ fun SavePairBottomSheet(
                                     Icon(
                                         imageVector = Icons.Outlined.Check,
                                         contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
                             } else {
@@ -165,7 +167,8 @@ fun SavePairBottomSheet(
                             },
                             shape = FilterChipDefaults.shape,
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = FilterChipDefaults.Height)
                                 .testTag("save_mode_new_chip"),
                         )
                     }
@@ -213,13 +216,15 @@ fun SavePairBottomSheet(
                         onClick = onDismiss,
                         enabled = !isSaving,
                         shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.SmallContentPadding,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = ButtonDefaults.MinHeight)
                             .testTag("save_pair_cancel_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.action_cancel),
-                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
 
@@ -230,13 +235,15 @@ fun SavePairBottomSheet(
                                 onOpenLibrary()
                             },
                             shapes = ButtonDefaults.shapes(),
+                            contentPadding = ButtonDefaults.SmallContentPadding,
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = ButtonDefaults.MinHeight)
                                 .testTag("save_open_library_button"),
                         ) {
                             Text(
                                 text = stringResource(R.string.action_open_library),
-                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         }
                     } else {
@@ -252,13 +259,15 @@ fun SavePairBottomSheet(
                             },
                             enabled = !isSaving,
                             shapes = ButtonDefaults.shapes(),
+                            contentPadding = ButtonDefaults.SmallContentPadding,
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = ButtonDefaults.MinHeight)
                                 .testTag("save_pair_confirm_button"),
                         ) {
                             Text(
                                 text = stringResource(R.string.action_save),
-                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         }
                     }
@@ -330,13 +339,15 @@ fun RenamePairBottomSheet(
                     TextButton(
                         onClick = onDismiss,
                         shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.SmallContentPadding,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = ButtonDefaults.MinHeight)
                             .testTag("rename_pair_cancel_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.action_cancel),
-                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
 
@@ -347,13 +358,15 @@ fun RenamePairBottomSheet(
                         },
                         enabled = nameText.isNotBlank(),
                         shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.SmallContentPadding,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = ButtonDefaults.MinHeight)
                             .testTag("rename_pair_confirm_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.action_save),
-                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }

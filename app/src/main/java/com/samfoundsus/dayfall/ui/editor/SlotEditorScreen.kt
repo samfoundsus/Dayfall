@@ -58,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -498,9 +499,10 @@ private fun EditorBottomControls(
                     onClick = onDone,
                     enabled = !session.isSaving,
                     shapes = ButtonDefaults.shapes(),
-                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    contentPadding = ButtonDefaults.SmallContentPadding,
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = ButtonDefaults.MinHeight)
                         .testTag("editor_done_button"),
                 ) {
                     Icon(
@@ -511,7 +513,7 @@ private fun EditorBottomControls(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.action_done),
-                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                     )
                 }

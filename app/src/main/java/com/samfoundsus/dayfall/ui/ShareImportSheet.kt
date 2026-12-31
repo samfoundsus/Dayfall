@@ -32,6 +32,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -175,19 +176,21 @@ fun ShareImportBottomSheet(
                         },
                         enabled = !session.isImporting,
                         shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.SmallContentPadding,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = ButtonDefaults.MinHeight)
                             .testTag("share_import_swap_button"),
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_swap_horiz),
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = stringResource(R.string.action_swap),
-                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }
@@ -208,13 +211,15 @@ fun ShareImportBottomSheet(
                     onClick = onDismiss,
                     enabled = !isBusy,
                     shapes = ButtonDefaults.shapes(),
+                    contentPadding = ButtonDefaults.SmallContentPadding,
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = ButtonDefaults.MinHeight)
                         .testTag("share_import_cancel_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.action_cancel),
-                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        style = MaterialTheme.typography.labelLarge,
                     )
                 }
 
@@ -225,13 +230,15 @@ fun ShareImportBottomSheet(
                     },
                     enabled = !isBusy,
                     shapes = ButtonDefaults.shapes(),
+                    contentPadding = ButtonDefaults.SmallContentPadding,
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = ButtonDefaults.MinHeight)
                         .testTag("share_import_confirm_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.action_import),
-                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        style = MaterialTheme.typography.labelLarge,
                     )
                 }
             }

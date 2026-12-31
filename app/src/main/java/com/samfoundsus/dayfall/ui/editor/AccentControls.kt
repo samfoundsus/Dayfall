@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -145,7 +146,7 @@ internal fun AccentToolPanel(
                 label = {
                     Text(
                         text = stringResource(R.string.label_auto),
-                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        style = MaterialTheme.typography.labelMedium,
                     )
                 },
                 leadingIcon = if (selectedAccentArgb == null) {
@@ -153,7 +154,7 @@ internal fun AccentToolPanel(
                         Icon(
                             imageVector = Icons.Outlined.Check,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 } else {
@@ -161,7 +162,8 @@ internal fun AccentToolPanel(
                 },
                 shape = FilterChipDefaults.shape,
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = FilterChipDefaults.Height)
                     .padding(end = 4.dp)
                     .testTag("accent_auto_chip"),
             )
@@ -202,19 +204,20 @@ internal fun AccentToolPanel(
                 label = {
                     Text(
                         text = stringResource(R.string.action_more),
-                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        style = MaterialTheme.typography.labelMedium,
                     )
                 },
                 leadingIcon = {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_grid_view),
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = FilterChipDefaults.Height)
                     .padding(start = 4.dp)
                     .testTag("accent_more_chip"),
             )
@@ -306,7 +309,7 @@ internal fun AccentColorsSheet(
                     label = {
                         Text(
                             text = stringResource(R.string.label_auto),
-                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            style = MaterialTheme.typography.labelMedium,
                         )
                     },
                     leadingIcon = if (selectedAccentArgb == null) {
@@ -314,7 +317,7 @@ internal fun AccentColorsSheet(
                             Icon(
                                 imageVector = Icons.Outlined.Check,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     } else {
@@ -322,7 +325,8 @@ internal fun AccentColorsSheet(
                     },
                     shape = FilterChipDefaults.shape,
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = FilterChipDefaults.Height)
                         .testTag("accent_sheet_auto_chip"),
                 )
 
@@ -644,13 +648,15 @@ internal fun CustomColorPickerSheet(
                     TextButton(
                         onClick = onDismiss,
                         shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.SmallContentPadding,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = ButtonDefaults.MinHeight)
                             .testTag("custom_picker_cancel_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.action_cancel),
-                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
 
@@ -660,13 +666,15 @@ internal fun CustomColorPickerSheet(
                             onConfirm(currentArgb)
                         },
                         shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.SmallContentPadding,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = ButtonDefaults.MinHeight)
                             .testTag("custom_picker_done_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.action_done),
-                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }
